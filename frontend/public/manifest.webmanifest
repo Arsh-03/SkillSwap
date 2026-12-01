@@ -1,0 +1,24 @@
+{
+  "name": "SkillSwap Street",
+  "short_name": "SkillSwap",
+  "description": "Mobile-first hyperlocal platform connecting neighborhood vendors with 48-hour student campus sprints.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFDF9",
+  "theme_color": "#FF4D6D",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
