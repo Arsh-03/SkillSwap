@@ -84,7 +84,7 @@ class GeminiKeyPool:
         if system_instruction:
             payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with httpx.AsyncClient(timeout=25.0) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code == 429 or resp.status_code >= 400:
                 raise httpx.HTTPStatusError(
@@ -277,6 +277,74 @@ def build_deterministic_requirements_md(
     )
 
 
+async def extract_menu_and_timings_with_ai(
+    shop_name: str,
+    category: str,
+    language: str,
+    voice_transcript: str,
+    fallback_items: List[dict],
+    fallback_timings: str,
+) -> Tuple[List[dict], str]:
+    """Use Gemini voice pool to extract/infer structured catalog items & timings from natural-language prompts."""
+    normalized = normalize_indian_transcript(voice_transcript, language)
+    if not normalized:
+        return fallback_items, fallback_timings
+
+    def _fallback() -> Dict[str, Any]:
+        return {"timings": fallback_timings, "items": fallback_items}
+
+    prompt = (
+        f"Extract or design an accurate initial menu / service catalog and business hours for this shop.\n"
+        f"Shop Name: {shop_name}\n"
+        f"Category: {category}\n"
+        f"Primary Language Code: {language}\n"
+        f"Vendor Prompt / Voice Note:\n{normalized}\n\n"
+        f"Rules:\n"
+        f"1. Derive 4 to 8 realistic items/packages matching the vendor prompt (for example, if they ask for online orders & catering services, include both daily meal/order items and catering packages).\n"
+        f"2. Every item must have: name (English), local_name (translated into '{language}' script or English if 'en'), price_inr (positive integer in INR), category (short string), in_stock (true), is_popular (boolean).\n"
+        f"3. Extract timings if mentioned, otherwise suggest realistic timings like '8:00 AM - 10:00 PM'.\n"
+        f"Return strict JSON: {{\"timings\": \"...\", \"items\": [{{\"name\": \"...\", \"local_name\": \"...\", \"price_inr\": 100, \"category\": \"...\", \"in_stock\": true, \"is_popular\": true}}]}}"
+    )
+    result, _ = await voice_pool.generate_with_fallback(
+        prompt=prompt,
+        fallback_fn=_fallback,
+        system_instruction="You are an expert Indian hyperlocal business catalog extractor. Output strict JSON only.",
+        expect_json=True,
+    )
+    if not isinstance(result, dict):
+        return fallback_items, fallback_timings
+
+    raw_items = result.get("items")
+    cleaned_items: List[dict] = []
+    if isinstance(raw_items, list):
+        for idx, entry in enumerate(raw_items[:12]):
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name", "")).strip()
+            if not name:
+                continue
+            try:
+                price_inr = max(1, int(entry.get("price_inr", 50)))
+            except (TypeError, ValueError):
+                price_inr = 50
+            cleaned_items.append(
+                {
+                    "name": name[:200],
+                    "local_name": str(entry.get("local_name") or name)[:200],
+                    "price_inr": price_inr,
+                    "category": str(entry.get("category") or "Specials")[:100],
+                    "in_stock": bool(entry.get("in_stock", True)),
+                    "is_popular": bool(entry.get("is_popular", idx < 2)),
+                }
+            )
+
+    if not cleaned_items:
+        return fallback_items, fallback_timings
+
+    timings = str(result.get("timings") or fallback_timings).strip() or fallback_timings
+    return cleaned_items, timings
+
+
 async def preprocess_voice_and_requirements(
     shop_name: str,
     category: str,
@@ -307,19 +375,27 @@ async def preprocess_voice_and_requirements(
         )
 
     prompt = (
-        f"Create a concise Markdown requirements.md for a local shop gig.\n"
+        f"Create a complete, well-structured Markdown requirements.md document for a student-built website & storefront sprint.\n"
+        f"Start with the heading `# {shop_name} — Digital Storefront & Website Requirements`.\n"
         f"Shop: {shop_name} ({category}), Owner: {owner_name}, Area: {location_area} ({latitude}, {longitude})\n"
         f"Language: {language}, Brochure: {brochure_name or 'None'}\n"
-        f"Voice Transcript: {normalized}\n"
-        f"Menu Items: {json.dumps(menu_items, ensure_ascii=False)}\n"
-        f"Include sections: Vendor & Location, Voice Summary, Initial Catalog, Student Deliverables."
+        f"Vendor Prompt / Voice Transcript:\n{normalized}\n\n"
+        f"Extracted Catalog Items:\n{json.dumps(menu_items, ensure_ascii=False)}\n\n"
+        f"Include clear Markdown sections:\n"
+        f"1. Vendor & Location\n"
+        f"2. Requested Website Features & Scope (tailored directly to every feature requested in the vendor prompt, such as online orders, catering packages, inquiry/booking forms, WhatsApp + UPI checkout)\n"
+        f"3. Menu / Service Catalog & Pricing (Markdown list with INR prices)\n"
+        f"4. Student Sprint Deliverables (step-by-step build checklist)\n"
+        f"Output clean Markdown only (no wrapping ```markdown fence)."
     )
     req_md, _ = await voice_pool.generate_with_fallback(
         prompt=prompt,
         fallback_fn=_fallback,
-        system_instruction="You are an AI intake assistant for Indian hyperlocal micro-businesses.",
+        system_instruction="You are an AI product architect & intake assistant for Indian local businesses.",
         expect_json=False,
     )
+    if isinstance(req_md, str):
+        req_md = re.sub(r"^```(?:markdown|md)?\s*|\s*```$", "", req_md.strip()).strip()
     return normalized, req_md
 
 
@@ -484,7 +560,8 @@ async def evaluate_chat_for_contract(
         f"Rules:\n"
         f"1. Support custom prices (any ₹ amount) and custom deadlines from either vendor or student.\n"
         f"2. NEVER guess! If price, deadline, or mutual agreement is unclear or disputed, set contract_status='gathering_info' and ask a clear clarifying question.\n"
-        f"3. Only set contract_status='drafted' when both stipend and deadline are clearly stated and not disputed.\n\n"
+        f"3. Only set contract_status='drafted' when both stipend and deadline are clearly stated and not disputed.\n"
+        f"4. When drafted, start contract_md with `# SkillSwap Street Micro-Contract`.\n\n"
         f"Return strict JSON with keys: "
         f"contract_status ('gathering_info' or 'drafted'), "
         f"missing_fields (list of 'agreed_price_inr' / 'agreed_deadline'), "

@@ -419,15 +419,35 @@ export function ShopDetailPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        downloadTextFile(
-                          `${detail.shop.slug}-brochure-assets.md`,
-                          `# ${detail.shop.name} — Vendor Uploaded Catalog\n\nOwner: ${detail.shop.owner_name}\nAddress: ${detail.shop.location_area}\nTimings: ${detail.shop.timings}\nUPI: ${detail.shop.upi_id}\n\n## Items\n` +
-                            detail.menu_items
-                              .map((m) => `- ${m.name} (${m.local_name}): ₹${m.price_inr}`)
-                              .join('\n')
-                        )
-                      }
+                      onClick={() => {
+                        const catalogLines = detail.menu_items
+                          .map(
+                            (m) =>
+                              `- **${m.name}** (${m.local_name}) [${m.category}]: ₹${m.price_inr}`
+                          )
+                          .join('\n');
+                        const doc = [
+                          `# ${detail.shop.name} — Vendor Catalog & AI Brief`,
+                          ``,
+                          `- **Owner:** ${detail.shop.owner_name}`,
+                          `- **Category:** ${getCategoryLabel(detail.shop.category)}`,
+                          `- **Address:** ${detail.shop.location_area}`,
+                          `- **Timings:** ${detail.shop.timings}`,
+                          `- **WhatsApp:** ${detail.shop.whatsapp_number}`,
+                          `- **UPI:** ${detail.shop.upi_id}`,
+                          ``,
+                          `## Catalog & Service Pricing`,
+                          catalogLines || '- No items listed yet',
+                          ``,
+                          `## Vendor Voice Prompt / Brief`,
+                          detail.shop.voice_transcript || 'N/A',
+                          ``,
+                          `---`,
+                          ``,
+                          detail.shop.requirements_md,
+                        ].join('\n');
+                        downloadTextFile(`${detail.shop.slug}-brochure-assets.md`, doc);
+                      }}
                       className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#047857] hover:bg-[#D1FAE5] cursor-pointer"
                     >
                       <Download className="h-3 w-3" />

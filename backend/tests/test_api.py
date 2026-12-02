@@ -241,6 +241,12 @@ def test_feed_swipe_undo_3_chat_limit_and_ai_contract_flow():
         )
         assert msg2.status_code == 201
 
+        msg3 = vendor_client.post(
+            f"/api/v1/chats/{target_chat_id}/messages",
+            json={"sender_role": "vendor", "content": "Agreed! ₹500 within 48 hours works for me."},
+        )
+        assert msg3.status_code == 201
+
         init_2 = vendor_client.post(f"/api/v1/chats/{target_chat_id}/contract/initiate")
         assert init_2.status_code == 200
         d2 = init_2.json()

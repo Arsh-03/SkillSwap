@@ -108,13 +108,12 @@ def _infer_category(item_name: str, shop_category: str) -> str:
     return "Services"
 
 
-def parse_intake_menu(
+def parse_explicit_intake_items(
     voice_transcript: str,
-    menu_image_hint: Optional[str],
     category: str,
     language: str,
 ) -> Tuple[List[dict], str]:
-    """Parse voice transcript & image hints into structured menu items + timings."""
+    """Parse explicitly priced items and timings from a voice transcript without preset fallback."""
     timings = _extract_timings(voice_transcript or "")
     items: List[dict] = []
 
@@ -150,6 +149,18 @@ def parse_intake_menu(
                     "is_popular": idx < 2,
                 }
             )
+
+    return items, timings
+
+
+def parse_intake_menu(
+    voice_transcript: str,
+    menu_image_hint: Optional[str],
+    category: str,
+    language: str,
+) -> Tuple[List[dict], str]:
+    """Parse voice transcript & image hints into structured menu items + timings, with preset fallback."""
+    items, timings = parse_explicit_intake_items(voice_transcript, category, language)
 
     if not items:
         preset = IMAGE_HINT_PRESETS.get(menu_image_hint or "") or IMAGE_HINT_PRESETS["handwritten_board_darshini"]

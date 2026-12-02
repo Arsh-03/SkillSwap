@@ -61,12 +61,14 @@ from app.services.ai_scanner import (
     apply_voice_update,
     build_upi_url,
     build_whatsapp_url,
+    parse_explicit_intake_items,
     parse_intake_menu,
     slugify_shop_name,
 )
 from app.services.gemini_pool import (
     answer_ai_tag,
     evaluate_chat_for_contract,
+    extract_menu_and_timings_with_ai,
     normalize_indian_transcript,
     preprocess_voice_and_requirements,
     voice_pool,
@@ -1088,12 +1090,28 @@ async def intake_scaffold(
     """AI Smart Menu Scanner + Voice AI intake -> creates Shop, requirements.md, MenuItems & Sprint."""
     slug = await _unique_slug(db, slugify_shop_name(payload.shop_name))
     normalized_transcript = normalize_indian_transcript(payload.voice_transcript, payload.language)
-    parsed_items, timings = parse_intake_menu(
+    explicit_items, timings = parse_explicit_intake_items(
         voice_transcript=normalized_transcript or payload.voice_transcript,
-        menu_image_hint=payload.menu_image_hint,
         category=payload.category,
         language=payload.language,
     )
+    if explicit_items:
+        parsed_items = explicit_items
+    else:
+        fallback_items, fallback_timings = parse_intake_menu(
+            voice_transcript=normalized_transcript or payload.voice_transcript,
+            menu_image_hint=payload.menu_image_hint,
+            category=payload.category,
+            language=payload.language,
+        )
+        parsed_items, timings = await extract_menu_and_timings_with_ai(
+            shop_name=payload.shop_name,
+            category=payload.category,
+            language=payload.language,
+            voice_transcript=normalized_transcript or payload.voice_transcript,
+            fallback_items=fallback_items,
+            fallback_timings=fallback_timings,
+        )
 
     _, requirements_md = await preprocess_voice_and_requirements(
         shop_name=payload.shop_name,
