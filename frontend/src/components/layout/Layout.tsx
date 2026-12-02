@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Briefcase, Compass, LogIn, MapPin, User } from 'lucide-react';
+import { Briefcase, Compass, LogIn, LogOut, MapPin, User } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { ConfirmLogoutModal } from '../ui/ConfirmLogoutModal';
 
 interface LayoutProps {
   children: ReactNode;
@@ -16,7 +17,13 @@ const NAV_ITEMS = [
 
 export function Layout({ children }: LayoutProps) {
   const location = useLocation();
-  const { user, openAuthModal } = useAuth();
+  const { user, openAuthModal, logout, isLoggingOut } = useAuth();
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+
+  const handleConfirmLogout = async () => {
+    setLogoutConfirmOpen(false);
+    await logout();
+  };
 
   return (
     <div className="min-h-screen bg-[#FFF5F7]/40 text-[#1E1B18]">
@@ -61,24 +68,45 @@ export function Layout({ children }: LayoutProps) {
             </div>
           </Link>
 
-          <button
-            type="button"
-            onClick={openAuthModal}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-1 text-[11px] font-bold text-[#047857] hover:bg-[#D1FAE5] transition-colors"
-          >
-            {user ? (
-              <>
-                <span className="h-1.5 w-1.5 rounded-full bg-[#10B981] animate-pulse" />
-                {user.avatar_initials} · {user.role === 'vendor' ? 'Vendor' : 'Student'}
-              </>
-            ) : (
-              <>
-                <LogIn className="h-3 w-3" />
-                Sign In
-              </>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={openAuthModal}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-1 text-[11px] font-bold text-[#047857] hover:bg-[#D1FAE5] transition-colors cursor-pointer"
+            >
+              {user ? (
+                <>
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#10B981] animate-pulse" />
+                  {user.avatar_initials} · {user.role === 'vendor' ? 'Vendor' : 'Student'}
+                </>
+              ) : (
+                <>
+                  <LogIn className="h-3 w-3" />
+                  Sign In
+                </>
+              )}
+            </button>
+            {user && (
+              <button
+                type="button"
+                onClick={() => setLogoutConfirmOpen(true)}
+                aria-label="Sign out"
+                title="Sign out"
+                className="inline-flex items-center gap-1 rounded-full border border-[#FECDD3] bg-[#FFF5F7] px-2.5 py-1 text-[11px] font-bold text-[#E11D48] hover:bg-[#FFE4E9] transition-colors cursor-pointer"
+              >
+                <LogOut className="h-3 w-3" aria-hidden="true" />
+                <span>Logout</span>
+              </button>
             )}
-          </button>
+          </div>
         </header>
+
+        <ConfirmLogoutModal
+          open={logoutConfirmOpen}
+          loading={isLoggingOut}
+          onClose={() => setLogoutConfirmOpen(false)}
+          onConfirm={() => void handleConfirmLogout()}
+        />
 
         {/* Main Content */}
         <main className="px-4 pt-3">{children}</main>

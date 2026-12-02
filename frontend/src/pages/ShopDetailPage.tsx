@@ -38,7 +38,7 @@ import { getCategoryLabel, getShopStatusBadge, LANGUAGE_LABELS } from '../utils/
 export function ShopDetailPage() {
   const { slug = '' } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const [detail, setDetail] = useState<ShopDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -182,6 +182,10 @@ export function ShopDetailPage() {
 
   const handleClaimFromDetail = async () => {
     if (!detail) return;
+    if (!user || user.role !== 'student') {
+      openAuthModal();
+      return;
+    }
     setClaiming(true);
     try {
       const res = await api.swipeShop(detail.shop.id, {
@@ -217,14 +221,16 @@ export function ShopDetailPage() {
         </Link>
 
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setVoiceOpen(true)}
-            className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-3 py-1.5 text-xs font-bold text-[#B45309] cursor-pointer"
-          >
-            <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-            Voice Edit
-          </button>
+          {user?.role === 'vendor' && (
+            <button
+              type="button"
+              onClick={() => setVoiceOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-3 py-1.5 text-xs font-bold text-[#B45309] cursor-pointer"
+            >
+              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+              Voice Edit
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setQrOpen(true)}

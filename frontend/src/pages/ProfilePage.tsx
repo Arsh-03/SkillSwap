@@ -43,7 +43,7 @@ const VOICE_PRESETS: Record<LanguageCode, string> = {
 
 export function ProfilePage() {
   const navigate = useNavigate();
-  const { user, openAuthModal, logout } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const activeHandle =
     user?.github_handle && user.github_handle !== 'vendor-verified'
       ? user.github_handle
@@ -204,13 +204,6 @@ export function ProfilePage() {
                     className="rounded-full bg-[#FFF5F7] border border-[#FECDD3] px-2.5 py-0.5 text-[11px] font-bold text-[#FF4D6D] hover:bg-[#FFE4E9] cursor-pointer"
                   >
                     Switch Account
-                  </button>
-                  <button
-                    type="button"
-                    onClick={logout}
-                    className="rounded-full bg-[#F5F5F4] px-2.5 py-0.5 text-[11px] font-bold text-[#57534E] hover:bg-[#E7E5E4] cursor-pointer"
-                  >
-                    Sign Out / Onboarding
                   </button>
                 </div>
                 <p className="text-xs font-semibold text-[#FF4D6D]">

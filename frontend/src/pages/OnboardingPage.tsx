@@ -32,12 +32,13 @@ const GPS_LANDMARKS = [
 ] as const;
 
 export function OnboardingPage() {
-  const { login } = useAuth();
+  const { loginWithBackend, setAuthenticatedUser } = useAuth();
   const [step, setStep] = useState<'role' | 'auth' | 'details'>('role');
   const [role, setRole] = useState<UserRole>('student');
   const [provider, setProvider] = useState<AuthProviderType>('google');
   const [captchaOk, setCaptchaOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [submittingStudent, setSubmittingStudent] = useState(false);
 
   // Auth inputs
   const [emailOrName, setEmailOrName] = useState('Maaz Kole');
@@ -107,7 +108,7 @@ export function OnboardingPage() {
     }
   };
 
-  const handleCompleteStudent = () => {
+  const handleCompleteStudent = async () => {
     const handle = (ghPreview?.login || githubInput.trim().replace(/^@/, '') || 'maazkole');
     const displayName = ghPreview?.name || emailOrName.trim() || handle;
     const initials = displayName
@@ -116,20 +117,26 @@ export function OnboardingPage() {
       .map((p) => p[0]?.toUpperCase() || '')
       .join('');
 
-    login({
-      id: `student-${handle}`,
-      name: displayName,
-      role: 'student',
-      provider,
-      github_handle: handle,
-      avatar_url: ghPreview?.avatar_url,
-      github_repos: ghPreview?.public_repos,
-      github_bio: ghPreview?.bio ?? undefined,
-      phone: provider === 'phone' ? phone : undefined,
-      email: provider === 'google' ? `${handle}@klsgit.edu.in` : undefined,
-      college: college.trim() || 'KLS Gogte Institute of Technology, Belagavi',
-      avatar_initials: initials || 'ST',
-    });
+    setSubmittingStudent(true);
+    setError(null);
+    try {
+      await loginWithBackend({
+        name: displayName,
+        role: 'student',
+        provider,
+        github_handle: handle,
+        avatar_url: ghPreview?.avatar_url,
+        phone: provider === 'phone' ? phone : undefined,
+        otp_code: provider === 'phone' ? otpValue.trim() : undefined,
+        email: provider === 'google' ? `${handle}@klsgit.edu.in` : undefined,
+        college: college.trim() || 'KLS Gogte Institute of Technology, Belagavi',
+        avatar_initials: initials || 'ST',
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to sign in');
+    } finally {
+      setSubmittingStudent(false);
+    }
   };
 
   const handleCompleteVendor = async (e: React.FormEvent) => {
@@ -142,7 +149,25 @@ export function OnboardingPage() {
     setError(null);
     const gps = GPS_LANDMARKS[landmarkIdx];
     const owner = emailOrName.trim() || 'Shop Owner';
+    const initials = owner
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('');
     try {
+      // Authenticate vendor session first so protected intake endpoint accepts the request
+      const loggedInVendor = await loginWithBackend({
+        name: owner,
+        role: 'vendor',
+        provider,
+        github_handle: 'vendor-verified',
+        phone: phone.trim(),
+        otp_code: provider === 'phone' ? otpValue.trim() : undefined,
+        business_name: businessName.trim(),
+        business_address: businessAddress.trim() || gps.label,
+        avatar_initials: initials || 'VN',
+      });
+
       const res = await api.scaffoldShop({
         shop_name: businessName.trim(),
         category,
@@ -158,23 +183,11 @@ export function OnboardingPage() {
         voice_duration_sec: 28,
       });
 
-      const initials = owner
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((p) => p[0]?.toUpperCase() || '')
-        .join('');
-
-      login({
-        id: `vendor-${res.shop.id}`,
-        name: owner,
-        role: 'vendor',
-        provider,
-        github_handle: 'vendor-verified',
-        phone: phone.trim(),
+      setAuthenticatedUser({
+        ...loggedInVendor,
         business_name: res.shop.name,
         business_address: res.shop.location_area,
         shop_slug: res.shop.slug,
-        avatar_initials: initials || 'VN',
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to register business');
@@ -439,11 +452,12 @@ export function OnboardingPage() {
 
               <button
                 type="button"
-                onClick={handleCompleteStudent}
-                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#FF4D6D] py-3.5 text-sm font-extrabold text-white shadow-md shadow-[#FF4D6D]/25 hover:bg-[#E11D48] cursor-pointer"
+                disabled={submittingStudent}
+                onClick={() => void handleCompleteStudent()}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#FF4D6D] py-3.5 text-sm font-extrabold text-white shadow-md shadow-[#FF4D6D]/25 hover:bg-[#E11D48] disabled:opacity-60 cursor-pointer"
               >
                 <GitBranch className="h-4 w-4" />
-                Enter SkillSwap Street →
+                {submittingStudent ? 'Signing In…' : 'Enter SkillSwap Street →'}
               </button>
             </div>
           )}

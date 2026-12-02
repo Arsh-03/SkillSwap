@@ -17,7 +17,7 @@ import { LottieVisual } from '../components/ui/LottieVisual';
 import { Modal } from '../components/ui/Modal';
 import { SignaturePad } from '../components/ui/SignaturePad';
 import { WatermelonSeedPulse } from '../components/ui/WatermelonLoader';
-import { api, USE_MOCKS } from '../services/api';
+import { API_BASE_URL, api, USE_MOCKS } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import type { ChatDetailResponse, ChatMessage, WorksResponse } from '../types/api';
 import { getContractStatusBadge } from '../utils/labels';
@@ -45,15 +45,13 @@ function getAiQuickReplies(content: string): string[] {
 }
 
 function buildChatWsUrl(chatId: string): string {
-  const isLocal =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1');
-  if (isLocal) {
-    return `ws://127.0.0.1:8000/api/v1/ws/chats/${encodeURIComponent(chatId)}`;
+  const encoded = encodeURIComponent(chatId);
+  if (API_BASE_URL) {
+    const wsBase = API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+    return `${wsBase}/api/v1/ws/chats/${encoded}`;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/api/v1/ws/chats/${encodeURIComponent(chatId)}`;
+  return `${proto}//${window.location.host}/api/v1/ws/chats/${encoded}`;
 }
 
 export function WorksPage() {
@@ -479,12 +477,21 @@ export function WorksPage() {
                       )}
                       <button
                         type="button"
-                        disabled={chatDetail.contract.vendor_signed || signingParty === 'vendor'}
+                        disabled={
+                          chatDetail.contract.vendor_signed ||
+                          signingParty === 'vendor' ||
+                          senderRole !== 'vendor'
+                        }
+                        title={
+                          senderRole !== 'vendor'
+                            ? 'Switch to a Vendor account to sign as Vendor'
+                            : undefined
+                        }
                         onClick={() => setSignModalParty('vendor')}
-                        className={`w-full rounded-full py-2 text-xs font-bold transition-colors cursor-pointer ${
+                        className={`w-full rounded-full py-2 text-xs font-bold transition-colors disabled:opacity-50 ${
                           chatDetail.contract.vendor_signed
                             ? 'bg-[#10B981] text-white'
-                            : 'border border-[#FECDD3] bg-[#FFF5F7] text-[#FF4D6D] hover:bg-[#FFE4E9]'
+                            : 'border border-[#FECDD3] bg-[#FFF5F7] text-[#FF4D6D] hover:bg-[#FFE4E9] cursor-pointer'
                         }`}
                       >
                         {chatDetail.contract.vendor_signed
@@ -507,12 +514,21 @@ export function WorksPage() {
                       )}
                       <button
                         type="button"
-                        disabled={chatDetail.contract.student_signed || signingParty === 'student'}
+                        disabled={
+                          chatDetail.contract.student_signed ||
+                          signingParty === 'student' ||
+                          senderRole !== 'student'
+                        }
+                        title={
+                          senderRole !== 'student'
+                            ? 'Switch to a Student account to sign as Student'
+                            : undefined
+                        }
                         onClick={() => setSignModalParty('student')}
-                        className={`w-full rounded-full py-2 text-xs font-bold transition-colors cursor-pointer ${
+                        className={`w-full rounded-full py-2 text-xs font-bold transition-colors disabled:opacity-50 ${
                           chatDetail.contract.student_signed
                             ? 'bg-[#10B981] text-white'
-                            : 'bg-[#FF4D6D] text-white hover:bg-[#E11D48]'
+                            : 'bg-[#FF4D6D] text-white hover:bg-[#E11D48] cursor-pointer'
                         }`}
                       >
                         {chatDetail.contract.student_signed

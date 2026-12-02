@@ -32,10 +32,11 @@ const GOOGLE_DEMO_ACCOUNTS = [
 ];
 
 export function AuthModal() {
-  const { isAuthModalOpen, closeAuthModal, login } = useAuth();
+  const { isAuthModalOpen, closeAuthModal, loginWithBackend } = useAuth();
   const [role, setRole] = useState<UserRole>('student');
   const [tab, setTab] = useState<'google' | 'phone'>('google');
   const [captchaOk, setCaptchaOk] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   // Phone OTP state
   const [phone, setPhone] = useState('+91 98450 12345');
@@ -45,22 +46,28 @@ export function AuthModal() {
   const [otpValue, setOtpValue] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const handleGooglePick = (acc: (typeof GOOGLE_DEMO_ACCOUNTS)[number]) => {
+  const handleGooglePick = async (acc: (typeof GOOGLE_DEMO_ACCOUNTS)[number]) => {
     if (!captchaOk) {
       setAuthError('Complete the human check first.');
       return;
     }
     setAuthError(null);
-    login({
-      id: acc.id,
-      name: acc.name,
-      role,
-      provider: 'google',
-      github_handle: acc.github_handle,
-      email: acc.email,
-      college: acc.college,
-      avatar_initials: acc.avatar_initials,
-    });
+    setSubmitting(true);
+    try {
+      await loginWithBackend({
+        name: acc.name,
+        role,
+        provider: 'google',
+        github_handle: role === 'student' ? acc.github_handle : 'vendor-verified',
+        email: acc.email,
+        college: acc.college,
+        avatar_initials: acc.avatar_initials,
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSendOtp = () => {
@@ -76,8 +83,8 @@ export function AuthModal() {
     setOtpSent(true);
   };
 
-  const handleVerifyOtp = () => {
-    if (otpValue.trim() !== '4829') {
+  const handleVerifyOtp = async () => {
+    if (!otpValue.trim()) {
       setAuthError('Enter demo OTP: 4829');
       return;
     }
@@ -87,19 +94,27 @@ export function AuthModal() {
       .slice(0, 2)
       .map((p) => p[0]?.toUpperCase() || '')
       .join('');
-    login({
-      id: `phone-${Date.now()}`,
-      name: cleanName,
-      role,
-      provider: 'phone',
-      github_handle:
-        role === 'student'
-          ? githubInput.trim() || 'maazkole'
-          : 'vendor-verified',
-      phone: phone.trim(),
-      college: 'KLS Gogte Institute of Technology, Belagavi',
-      avatar_initials: initials || 'CU',
-    });
+    setAuthError(null);
+    setSubmitting(true);
+    try {
+      await loginWithBackend({
+        name: cleanName,
+        role,
+        provider: 'phone',
+        github_handle:
+          role === 'student'
+            ? githubInput.trim() || 'maazkole'
+            : 'vendor-verified',
+        phone: phone.trim(),
+        otp_code: otpValue.trim(),
+        college: 'KLS Gogte Institute of Technology, Belagavi',
+        avatar_initials: initials || 'CU',
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Invalid OTP code');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -195,8 +210,9 @@ export function AuthModal() {
               <button
                 key={acc.id}
                 type="button"
-                onClick={() => handleGooglePick(acc)}
-                className="flex w-full items-center justify-between rounded-2xl border border-[#F3E8EA] bg-white p-3 text-left transition hover:border-[#FF4D6D]"
+                disabled={submitting}
+                onClick={() => void handleGooglePick(acc)}
+                className="flex w-full items-center justify-between rounded-2xl border border-[#F3E8EA] bg-white p-3 text-left transition hover:border-[#FF4D6D] disabled:opacity-60"
               >
                 <div className="flex items-center gap-3">
                   <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FFE4E9] text-xs font-extrabold text-[#FF4D6D]">
@@ -280,10 +296,11 @@ export function AuthModal() {
                   />
                   <button
                     type="button"
-                    onClick={handleVerifyOtp}
-                    className="rounded-xl bg-[#10B981] px-4 py-2 text-xs font-bold text-white"
+                    disabled={submitting}
+                    onClick={() => void handleVerifyOtp()}
+                    className="rounded-xl bg-[#10B981] px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
                   >
-                    Verify
+                    {submitting ? 'Signing in…' : 'Verify'}
                   </button>
                 </div>
               </div>

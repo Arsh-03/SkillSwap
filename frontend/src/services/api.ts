@@ -1,5 +1,8 @@
 import type {
   ApiErrorPayload,
+  AuthLoginRequest,
+  AuthSessionResponse,
+  AuthUser,
   AwardedContract,
   ChatDetailResponse,
   ChatMessage,
@@ -16,6 +19,7 @@ import type {
   IntakeScaffoldRequest,
   IntakeScaffoldResponse,
   LanguageCode,
+  LogoutResponse,
   MenuItem,
   MicroContract,
   ProfileBadge,
@@ -34,15 +38,30 @@ import type {
 } from '../types/api';
 import { mockEngine } from './mockData';
 
-const isLocalHost =
-  typeof window !== 'undefined' &&
-  (window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1');
+function resolveApiBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const { hostname } = window.location;
+  const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1';
+  if (!isLocalHost) return '';
+  const configured =
+    (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ||
+    'http://localhost:8000';
+  try {
+    const parsed = new URL(configured);
+    if (
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
+      parsed.hostname !== hostname
+    ) {
+      parsed.hostname = hostname;
+      return parsed.toString().replace(/\/+$/, '');
+    }
+  } catch {
+    // Keep configured value if non-URL
+  }
+  return configured;
+}
 
-const API_BASE_URL: string = isLocalHost
-  ? (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ||
-    'http://localhost:8000'
-  : '';
+export const API_BASE_URL: string = resolveApiBaseUrl();
 
 export const USE_MOCKS: boolean =
   import.meta.env.VITE_USE_MOCKS === 'true';
@@ -59,15 +78,28 @@ export class ApiError extends Error {
   }
 }
 
+type UnauthorizedHandler = (status: number, code: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+interface RequestOptions extends RequestInit {
+  skipAuthRedirect?: boolean;
+}
+
 async function requestJson<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestOptions = {}
 ): Promise<T> {
+  const { skipAuthRedirect = false, headers, ...rest } = options;
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
+    ...rest,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(options.headers ?? {}),
+      ...(headers ?? {}),
     },
   });
 
@@ -86,6 +118,9 @@ async function requestJson<T>(
       }
     } catch {
       // Ignore non-JSON error body
+    }
+    if (!skipAuthRedirect && (response.status === 401 || response.status === 403)) {
+      unauthorizedHandler?.(response.status, payload.code);
     }
     throw new ApiError(payload.detail, response.status, payload.code);
   }
@@ -387,7 +422,63 @@ function adaptMicroContract(
   };
 }
 
+export function clearClientCaches(): void {
+  menuCache.clear();
+}
+
 export const api = {
+  async login(payload: AuthLoginRequest): Promise<AuthSessionResponse> {
+    if (USE_MOCKS) {
+      return mockDelay(
+        {
+          user: {
+            id: `mock-${Date.now()}`,
+            name: payload.name,
+            role: payload.role,
+            provider: payload.provider,
+            github_handle: payload.github_handle || 'maazkole',
+            email: payload.email ?? null,
+            phone: payload.phone ?? null,
+            college: payload.college || 'KLS Gogte Institute of Technology, Belagavi',
+            avatar_url: payload.avatar_url ?? null,
+            avatar_initials: payload.avatar_initials || 'SS',
+            business_name: payload.business_name ?? null,
+            business_address: payload.business_address ?? null,
+            shop_slug: payload.shop_slug ?? null,
+          },
+          expires_at: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+        },
+        120
+      );
+    }
+    return requestJson<AuthSessionResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      skipAuthRedirect: true,
+    });
+  },
+
+  async getMe(signal?: AbortSignal): Promise<AuthUser> {
+    if (USE_MOCKS) {
+      throw new ApiError('No mock session', 401, 'AUTH_REQUIRED');
+    }
+    return requestJson<AuthUser>('/api/v1/auth/me', {
+      method: 'GET',
+      signal,
+      skipAuthRedirect: true,
+    });
+  },
+
+  async logout(): Promise<LogoutResponse> {
+    if (USE_MOCKS) {
+      return mockDelay({ status: 'logged_out', message: 'Signed out.' }, 80);
+    }
+    return requestJson<LogoutResponse>('/api/v1/auth/logout', {
+      method: 'POST',
+      skipAuthRedirect: true,
+    });
+  },
+
   async checkHealth(signal?: AbortSignal): Promise<HealthResponse> {
     if (USE_MOCKS) {
       return mockDelay(
@@ -615,10 +706,14 @@ export const api = {
       `${API_BASE_URL}/api/v1/chats/${encodeURIComponent(chatId)}/deliverables`,
       {
         method: 'POST',
+        credentials: 'include',
         body: formData,
       }
     );
     if (!resp.ok) {
+      if (resp.status === 401 || resp.status === 403) {
+        unauthorizedHandler?.(resp.status, 'HTTP_ERROR');
+      }
       throw new ApiError('Deliverable upload failed', resp.status);
     }
     return (await resp.json()) as {

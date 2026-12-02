@@ -3,16 +3,29 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.auth import (
+    clear_session_cookie,
+    create_user_session,
+    get_current_user,
+    get_logout_session,
+    get_ws_user,
+    require_role,
+    set_session_cookie,
+)
+from app.core.config import settings
 from app.core.exceptions import APIError
 from app.db.database import AsyncSessionLocal, get_db
 from app.services.supabase_storage import upload_deliverable
-from app.models.models import ChatMessage, ChatThread, MenuItem, Order, Shop, Sprint, SwipeAction
+from app.models.models import ChatMessage, ChatThread, MenuItem, Order, Shop, Sprint, SwipeAction, User, UserSession
 from app.schemas.schemas import (
+    AuthLoginRequest,
+    AuthSessionResponse,
+    AuthUserOut,
     ChatMessageCreateRequest,
     ChatMessageOut,
     ChatMessagesResponse,
@@ -24,6 +37,7 @@ from app.schemas.schemas import (
     FeedResponse,
     IntakeScaffoldRequest,
     IntakeScaffoldResponse,
+    LogoutResponse,
     MenuItemOut,
     OrderCreateRequest,
     OrderCreateResponse,
@@ -253,6 +267,134 @@ async def _count_shipped_for_student(db: AsyncSession, github_handle: str) -> in
     return len(shop_ids)
 
 
+# --- Auth Endpoints (Login, Session Check, Idempotent Logout) ---
+
+
+def _build_initials(name: str, fallback: str = "SS") -> str:
+    parts = [p[0].upper() for p in name.strip().split() if p]
+    return "".join(parts[:2]) or fallback
+
+
+def _authorize_chat_participant(chat: ChatThread, user: User) -> None:
+    """Enforce chat-level authorization for student participant or shop vendor."""
+    if user.role == "student":
+        if chat.student_github != user.github_handle:
+            raise APIError(
+                status.HTTP_403_FORBIDDEN,
+                "You are not authorized to access this chat thread.",
+                "FORBIDDEN_CHAT_ACCESS",
+            )
+        return
+    if user.role == "vendor":
+        if chat.shop is not None and chat.shop.owner_user_id is not None and chat.shop.owner_user_id != user.id:
+            raise APIError(
+                status.HTTP_403_FORBIDDEN,
+                "You are not authorized to access another vendor's chat thread.",
+                "FORBIDDEN_CHAT_ACCESS",
+            )
+        return
+    raise APIError(status.HTTP_403_FORBIDDEN, "Unauthorized role.", "FORBIDDEN_ROLE")
+
+
+@router.post("/auth/login", response_model=AuthSessionResponse)
+async def login_user(
+    payload: AuthLoginRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> AuthSessionResponse:
+    """Authenticate student/vendor user, persist User record, and issue HttpOnly session cookie."""
+    if payload.provider == "phone":
+        clean_phone = (payload.phone or "").strip()
+        if len(clean_phone) < 10:
+            raise APIError(status.HTTP_400_BAD_REQUEST, "Enter a valid 10-digit phone number.", "INVALID_PHONE")
+        if (payload.otp_code or "").strip() != settings.DEMO_OTP_CODE:
+            raise APIError(status.HTTP_401_UNAUTHORIZED, "Invalid OTP code.", "INVALID_OTP")
+    else:
+        clean_phone = (payload.phone or "").strip() or None
+
+    clean_name = payload.name.strip()
+    clean_handle = (
+        "vendor-verified"
+        if payload.role == "vendor"
+        else (payload.github_handle.strip().lstrip("@") or "maazkole")
+    )
+    clean_email = (payload.email or "").strip() or None
+    initials = (payload.avatar_initials or "").strip() or _build_initials(clean_name, "ST" if payload.role == "student" else "VN")
+
+    user_stmt = select(User).where(User.role == payload.role, User.provider == payload.provider)
+    if payload.provider == "phone" and clean_phone:
+        user_stmt = user_stmt.where(User.phone == clean_phone)
+    elif clean_email:
+        user_stmt = user_stmt.where(User.email == clean_email)
+    else:
+        user_stmt = user_stmt.where(User.github_handle == clean_handle, User.name == clean_name)
+
+    existing_user = (await db.execute(user_stmt.limit(1))).scalar_one_or_none()
+    if existing_user is None:
+        user = User(
+            name=clean_name,
+            role=payload.role,
+            provider=payload.provider,
+            github_handle=clean_handle,
+            email=clean_email,
+            phone=clean_phone,
+            college=payload.college.strip() or "KLS Gogte Institute of Technology, Belagavi",
+            avatar_url=payload.avatar_url,
+            avatar_initials=initials,
+            business_name=payload.business_name,
+            business_address=payload.business_address,
+            shop_slug=payload.shop_slug,
+        )
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+    else:
+        existing_user.name = clean_name
+        existing_user.github_handle = clean_handle
+        existing_user.college = payload.college.strip() or existing_user.college
+        existing_user.avatar_initials = initials
+        if payload.avatar_url is not None:
+            existing_user.avatar_url = payload.avatar_url
+        if payload.business_name is not None:
+            existing_user.business_name = payload.business_name
+        if payload.business_address is not None:
+            existing_user.business_address = payload.business_address
+        if payload.shop_slug is not None:
+            existing_user.shop_slug = payload.shop_slug
+        await db.commit()
+        await db.refresh(existing_user)
+        user = existing_user
+
+    raw_token, session = await create_user_session(db, user)
+    set_session_cookie(response, raw_token)
+    return AuthSessionResponse(
+        user=AuthUserOut.model_validate(user),
+        expires_at=session.expires_at,
+    )
+
+
+@router.get("/auth/me", response_model=AuthUserOut)
+async def get_authenticated_user(
+    current_user: User = Depends(get_current_user),
+) -> AuthUserOut:
+    """Return the currently authenticated user's profile."""
+    return AuthUserOut.model_validate(current_user)
+
+
+@router.post("/auth/logout", response_model=LogoutResponse)
+async def logout_user(
+    response: Response,
+    session: UserSession = Depends(get_logout_session),
+    db: AsyncSession = Depends(get_db),
+) -> LogoutResponse:
+    """Idempotently revoke the server-side session and clear the HttpOnly cookie."""
+    if session.revoked_at is None:
+        session.revoked_at = datetime.now(timezone.utc)
+        await db.commit()
+    clear_session_cookie(response)
+    return LogoutResponse()
+
+
 # --- v2 Swipe Feed, Works, Chat, Contract & Profile Endpoints ---
 
 
@@ -261,9 +403,11 @@ async def get_swipe_feed(
     student_github: str = Query(default="maazkole"),
     radius_km: Optional[int] = Query(default=None, ge=1, le=50),
     category: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> FeedResponse:
     """Mobile Swipe Deck feed with Rapido-style expanding radius (2km -> 5km -> 10km)."""
+    effective_github = current_user.github_handle if current_user.role == "student" else student_github
     stmt = (
         select(Shop)
         .options(selectinload(Shop.menu_items), selectinload(Shop.chat_threads), selectinload(Shop.sprints))
@@ -277,7 +421,7 @@ async def get_swipe_feed(
 
     swipes_res = await db.execute(
         select(SwipeAction)
-        .where(SwipeAction.student_github == student_github)
+        .where(SwipeAction.student_github == effective_github)
         .order_by(SwipeAction.created_at.asc())
     )
     latest_swipe_by_shop: Dict[str, str] = {}
@@ -286,7 +430,7 @@ async def get_swipe_feed(
 
     active_chat_count_res = await db.execute(
         select(func.count(ChatThread.id)).where(
-            ChatThread.student_github == student_github,
+            ChatThread.student_github == effective_github,
             ChatThread.status == "active",
         )
     )
@@ -300,7 +444,7 @@ async def get_swipe_feed(
             bucket_count += 1
         if last_action in ("left", "right"):
             continue
-        has_chat = any(c.student_github == student_github and c.status in ("active", "awarded") for c in shop.chat_threads)
+        has_chat = any(c.student_github == effective_github and c.status in ("active", "awarded") for c in shop.chat_threads)
         if has_chat:
             continue
         eligible_cards.append(_shop_to_feed_card(shop, is_bucketed=(last_action == "down")))
@@ -333,9 +477,12 @@ async def get_swipe_feed(
 async def swipe_shop(
     shop_id: str,
     payload: SwipeRequest,
+    current_user: User = Depends(require_role("student")),
     db: AsyncSession = Depends(get_db),
 ) -> SwipeResponse:
     """Record right (open chat up to 3 max), left (skip), down (bucket), or undo last swipe."""
+    student_github = current_user.github_handle
+    student_name = current_user.name
     shop_res = await db.execute(
         select(Shop).options(selectinload(Shop.chat_threads)).where(Shop.id == shop_id)
     )
@@ -346,7 +493,7 @@ async def swipe_shop(
     if payload.action == "undo":
         last_swipe_res = await db.execute(
             select(SwipeAction)
-            .where(SwipeAction.shop_id == shop_id, SwipeAction.student_github == payload.student_github)
+            .where(SwipeAction.shop_id == shop_id, SwipeAction.student_github == student_github)
             .order_by(SwipeAction.created_at.desc())
             .limit(1)
         )
@@ -361,7 +508,7 @@ async def swipe_shop(
             chat_res = await db.execute(
                 select(ChatThread).where(
                     ChatThread.shop_id == shop_id,
-                    ChatThread.student_github == payload.student_github,
+                    ChatThread.student_github == student_github,
                     ChatThread.status == "active",
                     ChatThread.contract_status == "none",
                 )
@@ -379,7 +526,7 @@ async def swipe_shop(
         )
 
     if payload.action in ("left", "down"):
-        db.add(SwipeAction(shop_id=shop_id, student_github=payload.student_github, action=payload.action))
+        db.add(SwipeAction(shop_id=shop_id, student_github=student_github, action=payload.action))
         await db.commit()
         label = "Saved to your Bucket" if payload.action == "down" else "Skipped"
         return SwipeResponse(
@@ -390,7 +537,7 @@ async def swipe_shop(
 
     # action == "right" -> open or return ChatThread (max 3 active per shop)
     existing_chat = next(
-        (c for c in shop.chat_threads if c.student_github == payload.student_github and c.status == "active"),
+        (c for c in shop.chat_threads if c.student_github == student_github and c.status == "active"),
         None,
     )
     if existing_chat is not None:
@@ -410,14 +557,14 @@ async def swipe_shop(
             "MAX_ACTIVE_CHATS_REACHED",
         )
 
-    shipped_count = await _count_shipped_for_student(db, payload.student_github)
-    db.add(SwipeAction(shop_id=shop_id, student_github=payload.student_github, action="right"))
+    shipped_count = await _count_shipped_for_student(db, student_github)
+    db.add(SwipeAction(shop_id=shop_id, student_github=student_github, action="right"))
 
     chat = ChatThread(
         shop_id=shop_id,
-        student_name=payload.student_name or payload.student_github,
-        student_github=payload.student_github,
-        student_college=payload.student_college or "KLS Gogte Institute of Technology, Belagavi",
+        student_name=student_name or student_github,
+        student_github=student_github,
+        student_college=current_user.college or payload.student_college or "KLS Gogte Institute of Technology, Belagavi",
         student_distance_km=payload.student_distance_km,
         student_shipped_count=shipped_count,
         status="active",
@@ -439,24 +586,31 @@ async def swipe_shop(
 async def get_current_works(
     student_github: Optional[str] = Query(default=None),
     github_handle: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> WorksResponse:
     """Return active concurrent chats, saved Bucket items, and awarded contracts."""
-    target_handle = student_github or github_handle
     chat_stmt = (
         select(ChatThread)
+        .join(Shop, ChatThread.shop_id == Shop.id)
         .options(selectinload(ChatThread.shop), selectinload(ChatThread.messages))
         .order_by(ChatThread.created_at.desc())
     )
-    if target_handle and target_handle != "vendor-verified":
+    target_handle: Optional[str] = None
+    if current_user.role == "student":
+        target_handle = current_user.github_handle
         chat_stmt = chat_stmt.where(ChatThread.student_github == target_handle)
+    else:
+        chat_stmt = chat_stmt.where(
+            (Shop.owner_user_id == current_user.id) | (Shop.owner_user_id.is_(None))
+        )
 
     chats = (await db.execute(chat_stmt)).scalars().all()
     active_chats = [_chat_to_out(c) for c in chats if c.status == "active"]
     awarded_contracts = [_chat_to_out(c) for c in chats if c.contract_status == "signed" or c.status == "awarded"]
 
     bucketed_shops: List[FeedCardOut] = []
-    if target_handle and target_handle != "vendor-verified":
+    if current_user.role == "student" and target_handle:
         swipes_res = await db.execute(
             select(SwipeAction)
             .where(SwipeAction.student_github == target_handle)
@@ -485,6 +639,7 @@ async def get_current_works(
 @router.get("/chats/{chat_id}/messages", response_model=ChatMessagesResponse)
 async def get_chat_messages(
     chat_id: str,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatMessagesResponse:
     """Fetch chat messages and AI contract state for a thread."""
@@ -496,6 +651,7 @@ async def get_chat_messages(
     chat = res.scalar_one_or_none()
     if chat is None:
         raise APIError(status.HTTP_404_NOT_FOUND, "Chat thread not found", "CHAT_NOT_FOUND")
+    _authorize_chat_participant(chat, current_user)
 
     return ChatMessagesResponse(
         chat=_chat_to_out(chat, chat.shop),
@@ -512,19 +668,29 @@ async def get_chat_messages(
 async def post_chat_message(
     chat_id: str,
     payload: ChatMessageCreateRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatMessageOut:
     """Send a chat message as student or vendor."""
-    res = await db.execute(select(ChatThread).where(ChatThread.id == chat_id))
+    res = await db.execute(
+        select(ChatThread).options(selectinload(ChatThread.shop)).where(ChatThread.id == chat_id)
+    )
     chat = res.scalar_one_or_none()
     if chat is None:
         raise APIError(status.HTTP_404_NOT_FOUND, "Chat thread not found", "CHAT_NOT_FOUND")
+    _authorize_chat_participant(chat, current_user)
+    if payload.sender_role != current_user.role:
+        raise APIError(
+            status.HTTP_403_FORBIDDEN,
+            "Cannot send messages on behalf of another role.",
+            "FORBIDDEN_ROLE",
+        )
     if chat.status == "closed":
         raise APIError(status.HTTP_409_CONFLICT, "Chat thread is closed", "CHAT_CLOSED")
 
     msg = ChatMessage(
         chat_id=chat.id,
-        sender_role=payload.sender_role,
+        sender_role=current_user.role,
         content=payload.content.strip(),
     )
     db.add(msg)
@@ -544,6 +710,7 @@ async def post_chat_message(
 @router.post("/chats/{chat_id}/contract/initiate", response_model=ContractInitiateResponse)
 async def initiate_contract(
     chat_id: str,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ContractInitiateResponse:
     """AI Co-Founder reads chat + requirements.md, asks missing Q&A or drafts Micro-Contract."""
@@ -555,6 +722,7 @@ async def initiate_contract(
     chat = res.scalar_one_or_none()
     if chat is None:
         raise APIError(status.HTTP_404_NOT_FOUND, "Chat thread not found", "CHAT_NOT_FOUND")
+    _authorize_chat_participant(chat, current_user)
     if chat.status == "closed":
         raise APIError(status.HTTP_409_CONFLICT, "Chat thread is closed", "CHAT_CLOSED")
 
@@ -604,6 +772,7 @@ async def initiate_contract(
 async def sign_contract(
     chat_id: str,
     payload: ContractSignRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ContractSignResponse:
     """Vendor or student e-signs the drafted Micro-Contract. Both signatures lock the gig."""
@@ -615,6 +784,13 @@ async def sign_contract(
     chat = res.scalar_one_or_none()
     if chat is None:
         raise APIError(status.HTTP_404_NOT_FOUND, "Chat thread not found", "CHAT_NOT_FOUND")
+    _authorize_chat_participant(chat, current_user)
+    if payload.party != current_user.role:
+        raise APIError(
+            status.HTTP_403_FORBIDDEN,
+            f"Only a {payload.party} account can sign as {payload.party}.",
+            "FORBIDDEN_ROLE",
+        )
     if chat.contract_status not in ("drafted", "signed"):
         raise APIError(
             status.HTTP_409_CONFLICT,
@@ -682,21 +858,31 @@ async def sign_contract(
 
 @router.websocket("/ws/chats/{chat_id}")
 async def chat_websocket(websocket: WebSocket, chat_id: str) -> None:
-    """Real-time chat WebSocket strictly scoped to a single chat_id room."""
+    """Real-time chat WebSocket strictly scoped to an authenticated participant of a chat_id room."""
     async with AsyncSessionLocal() as db:
-        res = await db.execute(select(ChatThread.id).where(ChatThread.id == chat_id))
-        if res.scalar_one_or_none() is None:
+        ws_user = await get_ws_user(websocket, db)
+        if ws_user is None:
+            await websocket.close(code=4401)
+            return
+        res = await db.execute(
+            select(ChatThread).options(selectinload(ChatThread.shop)).where(ChatThread.id == chat_id)
+        )
+        chat = res.scalar_one_or_none()
+        if chat is None:
             await websocket.close(code=4404)
             return
+        try:
+            _authorize_chat_participant(chat, ws_user)
+        except APIError:
+            await websocket.close(code=4403)
+            return
+        ws_role = ws_user.role
 
     await chat_ws_manager.connect(chat_id, websocket)
     try:
         while True:
             data = await websocket.receive_json()
             content = str(data.get("content", "")).strip()
-            sender_role = str(data.get("sender_role", "student"))
-            if sender_role not in ("student", "vendor"):
-                sender_role = "student"
             if not content:
                 continue
 
@@ -707,7 +893,7 @@ async def chat_websocket(websocket: WebSocket, chat_id: str) -> None:
                     continue
                 msg = ChatMessage(
                     chat_id=chat_id,
-                    sender_role=sender_role,
+                    sender_role=ws_role,
                     content=content,
                 )
                 db.add(msg)
@@ -733,13 +919,23 @@ async def upload_chat_deliverable(
     chat_id: str,
     sender_role: str = Form(default="student"),
     file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Upload a chat deliverable file to Supabase Storage bucket and post link in chat."""
-    res = await db.execute(select(ChatThread).where(ChatThread.id == chat_id))
+    res = await db.execute(
+        select(ChatThread).options(selectinload(ChatThread.shop)).where(ChatThread.id == chat_id)
+    )
     chat = res.scalar_one_or_none()
     if chat is None:
         raise APIError(status.HTTP_404_NOT_FOUND, "Chat thread not found", "CHAT_NOT_FOUND")
+    _authorize_chat_participant(chat, current_user)
+    if sender_role != current_user.role:
+        raise APIError(
+            status.HTTP_403_FORBIDDEN,
+            "Cannot upload deliverables on behalf of another role.",
+            "FORBIDDEN_ROLE",
+        )
 
     raw_bytes = await file.read()
     filename = file.filename or "deliverable.bin"
@@ -750,7 +946,7 @@ async def upload_chat_deliverable(
     )
     msg = ChatMessage(
         chat_id=chat_id,
-        sender_role=sender_role if sender_role in ("student", "vendor") else "student",
+        sender_role=current_user.role,
         content=f"📎 Uploaded deliverable: **{filename}** ({url})",
     )
     db.add(msg)
@@ -767,6 +963,7 @@ async def upload_chat_deliverable(
 @router.get("/profile/{github_handle}", response_model=ProfileResponse)
 async def get_student_profile(
     github_handle: str,
+    _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ProfileResponse:
     """Student profile, GitHub integration stats, shipped shops & endorsement badges."""
@@ -861,6 +1058,7 @@ async def get_student_profile(
 )
 async def intake_scaffold(
     payload: IntakeScaffoldRequest,
+    current_user: User = Depends(require_role("vendor")),
     db: AsyncSession = Depends(get_db),
 ) -> IntakeScaffoldResponse:
     """AI Smart Menu Scanner + Voice AI intake -> creates Shop, requirements.md, MenuItems & Sprint."""
@@ -887,6 +1085,7 @@ async def intake_scaffold(
     )
 
     shop = Shop(
+        owner_user_id=current_user.id,
         slug=slug,
         name=payload.shop_name,
         category=payload.category,
@@ -930,6 +1129,9 @@ async def intake_scaffold(
         status="open",
     )
     db.add(sprint)
+    current_user.business_name = shop.name
+    current_user.business_address = shop.location_area
+    current_user.shop_slug = shop.slug
     await db.commit()
     await db.refresh(shop)
     for m in menu_models:
@@ -1019,6 +1221,7 @@ async def get_shop_by_slug(
 async def voice_update_shop(
     shop_id: str,
     payload: VoiceUpdateRequest,
+    current_user: User = Depends(require_role("vendor")),
     db: AsyncSession = Depends(get_db),
 ) -> VoiceUpdateResponse:
     """Apply vendor WhatsApp voice-message price/stock update."""
@@ -1026,6 +1229,12 @@ async def voice_update_shop(
     shop = result.scalar_one_or_none()
     if shop is None:
         raise APIError(status.HTTP_404_NOT_FOUND, "Shop not found", "SHOP_NOT_FOUND")
+    if shop.owner_user_id is not None and shop.owner_user_id != current_user.id:
+        raise APIError(
+            status.HTTP_403_FORBIDDEN,
+            "You are not authorized to update another vendor's shop.",
+            "FORBIDDEN_SHOP_ACCESS",
+        )
 
     normalized_cmd = normalize_indian_transcript(payload.voice_command, payload.language)
     updated_names, new_items = apply_voice_update(
@@ -1104,6 +1313,7 @@ async def create_order(
 @router.get("/sprints", response_model=List[SprintOut])
 async def list_sprints(
     status_filter: Optional[str] = Query(default=None, alias="status"),
+    _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> List[SprintOut]:
     """List 48-hour student sprints with optional status filter."""
@@ -1120,6 +1330,7 @@ async def list_sprints(
 async def claim_sprint(
     sprint_id: str,
     payload: SprintClaimRequest,
+    current_user: User = Depends(require_role("student")),
     db: AsyncSession = Depends(get_db),
 ) -> SprintOut:
     """Claim an open sprint as a 2-student campus team."""
@@ -1137,8 +1348,8 @@ async def claim_sprint(
         )
 
     sprint.team_name = payload.team_name
-    sprint.student_1_name = payload.student_1_name
-    sprint.student_1_github = payload.student_1_github
+    sprint.student_1_name = payload.student_1_name or current_user.name
+    sprint.student_1_github = current_user.github_handle
     sprint.student_2_name = payload.student_2_name
     sprint.student_2_github = payload.student_2_github
     sprint.status = "claimed"
@@ -1156,6 +1367,7 @@ async def claim_sprint(
 async def update_sprint(
     sprint_id: str,
     payload: SprintPatchRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> SprintOut:
     """Update sprint task checklist or complete sprint & mint GitHub badge."""
@@ -1165,6 +1377,20 @@ async def update_sprint(
     sprint = result.scalar_one_or_none()
     if sprint is None:
         raise APIError(status.HTTP_404_NOT_FOUND, "Sprint not found", "SPRINT_NOT_FOUND")
+    if current_user.role == "student":
+        if current_user.github_handle not in (sprint.student_1_github, sprint.student_2_github):
+            raise APIError(
+                status.HTTP_403_FORBIDDEN,
+                "You are not a member of this sprint.",
+                "FORBIDDEN_SPRINT_ACCESS",
+            )
+    elif current_user.role == "vendor":
+        if sprint.shop and sprint.shop.owner_user_id is not None and sprint.shop.owner_user_id != current_user.id:
+            raise APIError(
+                status.HTTP_403_FORBIDDEN,
+                "You are not authorized to update another vendor's sprint.",
+                "FORBIDDEN_SPRINT_ACCESS",
+            )
 
     if payload.tasks is not None:
         sprint.tasks_json = [t.model_dump() for t in payload.tasks]

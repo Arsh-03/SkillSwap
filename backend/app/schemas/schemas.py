@@ -290,3 +290,47 @@ class ProfileResponse(BaseModel):
     active_gigs_count: int
     badges: List[str]
     shipped_shops: List[ShippedShopEndorsement]
+
+
+class AuthLoginRequest(BaseModel):
+    role: Literal["student", "vendor"]
+    provider: Literal["google", "phone"]
+    name: str = Field(..., min_length=1, max_length=150)
+    github_handle: str = Field(default="maazkole", min_length=1, max_length=100)
+    email: Optional[str] = Field(default=None, max_length=200)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    otp_code: Optional[str] = Field(default=None, max_length=20)
+    college: str = Field(default="KLS Gogte Institute of Technology, Belagavi", max_length=200)
+    avatar_url: Optional[str] = None
+    avatar_initials: Optional[str] = Field(default=None, max_length=8)
+    business_name: Optional[str] = Field(default=None, max_length=200)
+    business_address: Optional[str] = Field(default=None, max_length=255)
+    shop_slug: Optional[str] = Field(default=None, max_length=120)
+
+
+class AuthUserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    role: Literal["student", "vendor"]
+    provider: Literal["google", "phone"]
+    github_handle: str
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    college: str
+    avatar_url: Optional[str] = None
+    avatar_initials: str
+    business_name: Optional[str] = None
+    business_address: Optional[str] = None
+    shop_slug: Optional[str] = None
+
+
+class AuthSessionResponse(BaseModel):
+    user: AuthUserOut
+    expires_at: datetime
+
+
+class LogoutResponse(BaseModel):
+    status: str = "logged_out"
+    message: str = "Signed out successfully."

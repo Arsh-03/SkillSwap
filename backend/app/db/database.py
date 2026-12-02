@@ -22,6 +22,7 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 REQUIRED_SHOP_COLUMNS = {
+    "owner_user_id",
     "latitude",
     "longitude",
     "requirements_md",

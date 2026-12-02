@@ -18,12 +18,69 @@ class Base(DeclarativeBase):
     """Base SQLAlchemy declarative class."""
 
 
+class User(Base):
+    """Authenticated student builder or shop vendor account."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    github_handle: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
+    email: Mapped[Optional[str]] = mapped_column(String(200), index=True, nullable=True)
+    phone: Mapped[Optional[str]] = mapped_column(String(30), index=True, nullable=True)
+    college: Mapped[str] = mapped_column(
+        String(200),
+        default="KLS Gogte Institute of Technology, Belagavi",
+        nullable=False,
+    )
+    avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    avatar_initials: Mapped[str] = mapped_column(String(8), default="SS", nullable=False)
+    business_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    business_address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    shop_slug: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    sessions: Mapped[List["UserSession"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+
+class UserSession(Base):
+    """Server-side opaque session token (hashed) supporting expiry and revocation."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    user: Mapped["User"] = relationship(back_populates="sessions")
+
+
 class Shop(Base):
     """Neighborhood micro-business storefront."""
 
     __tablename__ = "shops"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    owner_user_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     category: Mapped[str] = mapped_column(String(100), index=True, nullable=False)

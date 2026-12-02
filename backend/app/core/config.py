@@ -1,5 +1,5 @@
 import json
-from typing import Annotated, List
+from typing import Annotated, List, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_STORAGE_BUCKET: str = "skillswap-deliverables"
+
+    # Session & Cookie Authentication
+    SESSION_COOKIE_NAME: str = "skillswap_session"
+    SESSION_TTL_HOURS: int = 168
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+    COOKIE_DOMAIN: str = ""
+    DEMO_OTP_CODE: str = "4829"
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod

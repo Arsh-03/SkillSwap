@@ -320,3 +320,45 @@ export interface CreateOrderResponse {
   upi_url: string;
   status: string;
 }
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  role: 'student' | 'vendor';
+  provider: 'google' | 'phone';
+  github_handle: string;
+  email?: string | null;
+  phone?: string | null;
+  college: string;
+  avatar_url?: string | null;
+  avatar_initials: string;
+  business_name?: string | null;
+  business_address?: string | null;
+  shop_slug?: string | null;
+}
+
+export interface AuthLoginRequest {
+  role: 'student' | 'vendor';
+  provider: 'google' | 'phone';
+  name: string;
+  github_handle?: string;
+  email?: string;
+  phone?: string;
+  otp_code?: string;
+  college?: string;
+  avatar_url?: string;
+  avatar_initials?: string;
+  business_name?: string;
+  business_address?: string;
+  shop_slug?: string;
+}
+
+export interface AuthSessionResponse {
+  user: AuthUser;
+  expires_at: string;
+}
+
+export interface LogoutResponse {
+  status: string;
+  message: string;
+}
