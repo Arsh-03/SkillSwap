@@ -1,10 +1,6 @@
-const CACHE_NAME = 'skillswap-street-v1';
-const SHELL_ASSETS = ['/', '/manifest.webmanifest', '/icons/icon-192.svg', '/icons/icon-512.svg'];
+const CACHE_NAME = 'skillswap-street-v2';
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
-  );
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
@@ -22,23 +18,20 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/') || url.pathname === '/health') {
-    event.respondWith(
-      fetch(request).catch(() => caches.match(request))
-    );
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname === '/health') {
     return;
   }
 
+  // Network-first so mobile browsers never get stuck on stale HTML/JS chunks
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.status === 200 && url.origin === self.location.origin) {
+    fetch(request)
+      .then((response) => {
+        if (response && response.status === 200) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
         }
         return response;
-      }).catch(() => caches.match('/'));
-    })
+      })
+      .catch(() => caches.match(request).then((cached) => cached || caches.match('/')))
   );
 });
