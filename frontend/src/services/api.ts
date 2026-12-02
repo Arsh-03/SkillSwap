@@ -80,16 +80,40 @@ interface RequestOptions extends RequestInit {
   skipAuthRedirect?: boolean;
 }
 
+const SESSION_TOKEN_KEY = 'skillswap_session_token';
+
+export function getStoredSessionToken(): string | null {
+  try {
+    return localStorage.getItem(SESSION_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSessionToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(SESSION_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
 async function requestJson<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<T> {
   const { skipAuthRedirect = false, headers, ...rest } = options;
+  const token = getStoredSessionToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...rest,
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(headers ?? {}),
     },
   });
@@ -442,11 +466,15 @@ export const api = {
         120
       );
     }
-    return requestJson<AuthSessionResponse>('/api/v1/auth/login', {
+    const res = await requestJson<AuthSessionResponse>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
       skipAuthRedirect: true,
     });
+    if (res.session_token) {
+      setStoredSessionToken(res.session_token);
+    }
+    return res;
   },
 
   async getMe(signal?: AbortSignal): Promise<AuthUser> {
@@ -462,12 +490,17 @@ export const api = {
 
   async logout(): Promise<LogoutResponse> {
     if (USE_MOCKS) {
+      setStoredSessionToken(null);
       return mockDelay({ status: 'logged_out', message: 'Signed out.' }, 80);
     }
-    return requestJson<LogoutResponse>('/api/v1/auth/logout', {
-      method: 'POST',
-      skipAuthRedirect: true,
-    });
+    try {
+      return await requestJson<LogoutResponse>('/api/v1/auth/logout', {
+        method: 'POST',
+        skipAuthRedirect: true,
+      });
+    } finally {
+      setStoredSessionToken(null);
+    }
   },
 
   async checkHealth(signal?: AbortSignal): Promise<HealthResponse> {

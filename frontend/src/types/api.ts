@@ -356,6 +356,7 @@ export interface AuthLoginRequest {
 export interface AuthSessionResponse {
   user: AuthUser;
   expires_at: string;
+  session_token?: string | null;
 }
 
 export interface LogoutResponse {

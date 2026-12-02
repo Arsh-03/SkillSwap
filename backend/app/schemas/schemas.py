@@ -329,6 +329,7 @@ class AuthUserOut(BaseModel):
 class AuthSessionResponse(BaseModel):
     user: AuthUserOut
     expires_at: datetime
+    session_token: Optional[str] = None
 
 
 class LogoutResponse(BaseModel):

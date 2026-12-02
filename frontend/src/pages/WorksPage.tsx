@@ -17,7 +17,7 @@ import { LottieVisual } from '../components/ui/LottieVisual';
 import { Modal } from '../components/ui/Modal';
 import { SignaturePad } from '../components/ui/SignaturePad';
 import { WatermelonSeedPulse } from '../components/ui/WatermelonLoader';
-import { API_BASE_URL, api, USE_MOCKS } from '../services/api';
+import { API_BASE_URL, api, getStoredSessionToken, USE_MOCKS } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import type { ChatDetailResponse, ChatMessage, WorksResponse } from '../types/api';
 import { getContractStatusBadge } from '../utils/labels';
@@ -46,12 +46,14 @@ function getAiQuickReplies(content: string): string[] {
 
 function buildChatWsUrl(chatId: string): string {
   const encoded = encodeURIComponent(chatId);
+  const token = getStoredSessionToken();
+  const qs = token ? `?token=${encodeURIComponent(token)}` : '';
   if (API_BASE_URL) {
     const wsBase = API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-    return `${wsBase}/api/v1/ws/chats/${encoded}`;
+    return `${wsBase}/api/v1/ws/chats/${encoded}${qs}`;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/api/v1/ws/chats/${encoded}`;
+  return `${proto}//${window.location.host}/api/v1/ws/chats/${encoded}${qs}`;
 }
 
 export function WorksPage() {

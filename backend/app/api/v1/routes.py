@@ -370,6 +370,7 @@ async def login_user(
     return AuthSessionResponse(
         user=AuthUserOut.model_validate(user),
         expires_at=session.expires_at,
+        session_token=raw_token,
     )
 
 

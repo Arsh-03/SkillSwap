@@ -1,4 +1,5 @@
 import json
+import os
 from typing import Annotated, List, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -46,8 +47,10 @@ class Settings(BaseSettings):
     # Session & Cookie Authentication
     SESSION_COOKIE_NAME: str = "skillswap_session"
     SESSION_TTL_HOURS: int = 168
-    COOKIE_SECURE: bool = False
-    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+    COOKIE_SECURE: bool = bool(os.getenv("RENDER"))
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = (
+        "none" if os.getenv("RENDER") else "lax"
+    )
     COOKIE_DOMAIN: str = ""
     DEMO_OTP_CODE: str = "4829"
 
