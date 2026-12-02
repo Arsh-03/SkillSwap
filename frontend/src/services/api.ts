@@ -994,4 +994,44 @@ export const api = {
       status: 'pending',
     };
   },
+
+  async transcribeVoice(params: {
+    audio?: Blob | null;
+    language: LanguageCode;
+    shop_name?: string;
+    owner_name?: string;
+    draft_transcript?: string;
+  }): Promise<{ transcript: string; source: string }> {
+    if (USE_MOCKS) {
+      return mockDelay(
+        {
+          transcript: params.draft_transcript?.trim() || '',
+          source: 'mock',
+        },
+        150
+      );
+    }
+
+    const form = new FormData();
+    if (params.audio && params.audio.size > 0) {
+      form.append('audio', params.audio, 'voice-note.webm');
+    }
+    form.append('language', params.language);
+    form.append('shop_name', params.shop_name ?? '');
+    form.append('owner_name', params.owner_name ?? '');
+    form.append('draft_transcript', params.draft_transcript ?? '');
+
+    const response = await fetch(`${API_BASE_URL}/api/v1/intake/transcribe`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!response.ok) {
+      throw new ApiError(
+        `Transcription failed with status ${response.status}`,
+        response.status,
+        'TRANSCRIBE_ERROR'
+      );
+    }
+    return (await response.json()) as { transcript: string; source: string };
+  },
 };

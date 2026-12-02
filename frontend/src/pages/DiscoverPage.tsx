@@ -5,7 +5,9 @@ import {
   Check,
   ExternalLink,
   Heart,
+  Lock,
   MapPin,
+  MessageCircle,
   Pause,
   Play,
   RotateCcw,
@@ -19,13 +21,326 @@ import { LottieVisual } from '../components/ui/LottieVisual';
 import {
   ExpandingRadiusRipple,
   FlowingWaveShimmer,
+  WatermelonSeedPulse,
 } from '../components/ui/WatermelonLoader';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import type { FeedShop, RadiusTierKm, SwipeAction } from '../types/api';
-import { getCategoryLabel, getShopStatusBadge, LANGUAGE_LABELS } from '../utils/labels';
+import type {
+  AwardedContract,
+  ChatThreadSummary,
+  FeedShop,
+  RadiusTierKm,
+  SwipeAction,
+} from '../types/api';
+import {
+  getCategoryLabel,
+  getContractStatusBadge,
+  getShopStatusBadge,
+  LANGUAGE_LABELS,
+} from '../utils/labels';
+
+function VendorClientsView() {
+  const { user } = useAuth();
+  const githubHandle =
+    user?.github_handle && user.github_handle !== 'vendor-verified'
+      ? user.github_handle
+      : 'maazkole';
+
+  const [activeChats, setActiveChats] = useState<ChatThreadSummary[]>([]);
+  const [awardedContracts, setAwardedContracts] = useState<AwardedContract[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadClients = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      if (!silent) setError(null);
+      try {
+        const works = await api.getWorks(githubHandle);
+        let chats = works.active_chats;
+        let contracts = works.awarded_contracts;
+
+        // If the vendor has specific posted shops, scope to those shops when available
+        if (user) {
+          const vendorShopIds = new Set<string>();
+          const vendorShopSlugs = new Set<string>();
+          if (user.shop_slug) vendorShopSlugs.add(user.shop_slug);
+
+          try {
+            const feed = await api.getFeed(10, 'maazkole');
+            const ownerLower = user.name.trim().toLowerCase();
+            const bizLower = user.business_name?.trim().toLowerCase();
+            for (const shop of feed.shops) {
+              const matchesOwner =
+                ownerLower.length > 0 &&
+                shop.owner_name.trim().toLowerCase() === ownerLower;
+              const matchesBiz =
+                Boolean(bizLower) &&
+                shop.name.trim().toLowerCase() === bizLower;
+              const matchesSlug =
+                Boolean(user.shop_slug) && shop.slug === user.shop_slug;
+              if (matchesOwner || matchesBiz || matchesSlug) {
+                vendorShopIds.add(shop.id);
+                vendorShopSlugs.add(shop.slug);
+              }
+            }
+          } catch {
+            // Fall back to works list if feed lookup fails
+          }
+
+          if (vendorShopIds.size > 0 || vendorShopSlugs.size > 0) {
+            const scopedChats = chats.filter(
+              (c) =>
+                vendorShopIds.has(c.shop_id) || vendorShopSlugs.has(c.shop_slug)
+            );
+            const scopedContracts = contracts.filter(
+              (c) =>
+                vendorShopIds.has(c.shop_id) || vendorShopSlugs.has(c.shop_slug)
+            );
+            if (scopedChats.length > 0 || scopedContracts.length > 0) {
+              chats = scopedChats;
+              contracts = scopedContracts;
+            }
+          }
+        }
+
+        setActiveChats(chats);
+        setAwardedContracts(contracts);
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : 'Unable to load current clients');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [githubHandle, user]
+  );
+
+  useEffect(() => {
+    void loadClients();
+    const timer = window.setInterval(() => void loadClients(true), 15000);
+    return () => window.clearInterval(timer);
+  }, [loadClients]);
+
+  const totalClients = activeChats.reduce(
+    (acc, chat) => acc + Math.max(1, chat.candidates.length),
+    0
+  );
+
+  return (
+    <div className="space-y-4 pb-4">
+      <SeoHead
+        title="Current Clients & Active Builders | SkillSwap Street"
+        description="View student builders and clients currently working on your neighborhood shop storefronts."
+        canonicalPath="/"
+      />
+
+      <section className="flex items-center justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-extrabold tracking-tight text-[#1E1B18]">
+            Current Clients
+          </h1>
+          <p className="text-xs text-[#57534E]">
+            Builders &amp; active sprints you’re working with
+          </p>
+        </div>
+
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1 text-xs font-extrabold text-[#047857]">
+          <Users className="h-3.5 w-3.5" aria-hidden="true" />
+          {totalClients} Active
+        </span>
+      </section>
+
+      {error && (
+        <ErrorBanner
+          message={error}
+          onRetry={() => void loadClients()}
+          onDismiss={() => setError(null)}
+        />
+      )}
+
+      {loading ? (
+        <WatermelonSeedPulse label="Loading your current clients…" />
+      ) : activeChats.length === 0 && awardedContracts.length === 0 ? (
+        <div className="rounded-3xl border border-[#A7F3D0] bg-[#ECFDF5]/50 p-6 text-center space-y-2.5">
+          <Users className="mx-auto h-7 w-7 text-[#10B981]" aria-hidden="true" />
+          <h2 className="text-sm font-extrabold text-[#1E1B18]">
+            No active clients yet
+          </h2>
+          <p className="text-xs text-[#57534E]">
+            Once a student builder swipes right on your shop post, they’ll appear here as an active client.
+          </p>
+          <div className="flex justify-center gap-2 pt-1">
+            <Link
+              to="/works"
+              className="rounded-full bg-[#10B981] px-4 py-2 text-xs font-extrabold text-white"
+            >
+              View My Posts
+            </Link>
+            <Link
+              to="/profile"
+              className="rounded-full border border-[#FFE4E9] bg-[#FFF5F7] px-4 py-2 text-xs font-bold text-[#FF4D6D]"
+            >
+              Post a Shop
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {activeChats.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#57534E] px-1">
+                Active Sprint Clients
+              </h2>
+              {activeChats.map((chat) => {
+                const badge = getContractStatusBadge(chat.contract_status);
+                return (
+                  <div
+                    key={chat.chat_id}
+                    className="rounded-3xl border border-[#FFE4E9] bg-white p-3.5 shadow-sm space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={chat.shop_photo_url}
+                          alt={chat.shop_name}
+                          width={44}
+                          height={44}
+                          className="h-11 w-11 shrink-0 rounded-2xl object-cover border border-[#FFE4E9]"
+                        />
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-extrabold text-[#1E1B18] truncate">
+                            {chat.shop_name}
+                          </h3>
+                          <p className="text-[11px] text-[#57534E] truncate">
+                            {chat.location_area} • {chat.candidate_count}/{chat.max_candidates} slots
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${badge.classes}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+
+                    {/* Client / Builder Cards */}
+                    <div className="space-y-1.5">
+                      {chat.candidates.map((cand) => (
+                        <div
+                          key={cand.github_handle}
+                          className="flex items-center justify-between rounded-2xl bg-[#ECFDF5]/60 border border-[#A7F3D0] px-3 py-2"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#10B981] text-xs font-extrabold text-white">
+                              {cand.avatar_initials}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="block text-xs font-extrabold text-[#1E1B18] truncate">
+                                {cand.student_name}
+                              </span>
+                              <span className="block text-[10px] font-semibold text-[#047857] truncate">
+                                @{cand.github_handle} • {cand.shipped_count} shipped •{' '}
+                                {cand.distance_km.toFixed(1)} km away
+                              </span>
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#047857] border border-[#A7F3D0]">
+                            Working
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {chat.last_message && (
+                      <p className="line-clamp-1 rounded-2xl bg-[#FFF5F7] px-3 py-1.5 text-xs text-[#57534E]">
+                        {chat.last_message}
+                      </p>
+                    )}
+
+                    <div className="flex gap-2">
+                      <Link
+                        to={`/works?chat=${encodeURIComponent(chat.chat_id)}`}
+                        className="flex flex-1 items-center justify-center gap-1 rounded-full bg-[#FF4D6D] py-2 text-xs font-extrabold text-white hover:bg-[#E11D48]"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Open Chat
+                      </Link>
+                      <Link
+                        to={`/shop/${chat.shop_slug}`}
+                        className="flex items-center justify-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2 text-xs font-bold text-[#047857] hover:bg-[#D1FAE5]"
+                      >
+                        Storefront
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
+          {awardedContracts.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#57534E] px-1">
+                Locked Sprint Contracts
+              </h2>
+              {awardedContracts.map((contract) => (
+                <div
+                  key={contract.id}
+                  className="rounded-3xl border border-[#A7F3D0] bg-[#ECFDF5]/40 p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-[#1E1B18]">
+                        {contract.shop_name}
+                      </h3>
+                      <p className="text-xs font-semibold text-[#047857]">
+                        Client: @{contract.student_github} • ₹{contract.price_inr} •{' '}
+                        {contract.deadline_hours}h sprint
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white border border-[#A7F3D0] px-2.5 py-0.5 text-[10px] font-bold text-[#047857]">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      Locked
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <Link
+                      to={`/works?chat=${encodeURIComponent(contract.chat_id)}`}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-full bg-[#10B981] py-2 text-xs font-extrabold text-white hover:bg-[#059669]"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      View Contract Chat
+                    </Link>
+                    <Link
+                      to={`/shop/${contract.shop_slug}`}
+                      className="flex items-center justify-center gap-1 rounded-full border border-[#A7F3D0] bg-white px-3.5 py-2 text-xs font-bold text-[#047857]"
+                    >
+                      Storefront
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function DiscoverPage() {
+  const { user } = useAuth();
+  if (user?.role === 'vendor') {
+    return <VendorClientsView />;
+  }
+  return <StudentDiscoverView />;
+}
+
+function StudentDiscoverView() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const githubHandle = user?.github_handle ?? 'maazkole';

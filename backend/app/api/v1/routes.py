@@ -69,6 +69,7 @@ from app.services.gemini_pool import (
     evaluate_chat_for_contract,
     normalize_indian_transcript,
     preprocess_voice_and_requirements,
+    voice_pool,
 )
 
 router = APIRouter()
@@ -1050,6 +1051,28 @@ async def get_student_profile(
 
 
 # --- Existing Intake, Shop, Voice Update, Order & Sprint Endpoints ---
+
+
+@router.post("/intake/transcribe")
+async def transcribe_intake_voice(
+    audio: Optional[UploadFile] = File(None),
+    language: str = Form("en"),
+    shop_name: str = Form(""),
+    owner_name: str = Form(""),
+    draft_transcript: str = Form(""),
+) -> dict:
+    """Transcribe recorded vendor audio verbatim via Gemini (or clean draft fallback)."""
+    audio_bytes = await audio.read() if audio is not None else b""
+    mime_type = (audio.content_type if audio is not None else None) or "audio/webm"
+    transcript, source = await voice_pool.transcribe_audio(
+        audio_bytes=audio_bytes,
+        mime_type=mime_type,
+        language=language,
+        shop_name=shop_name,
+        owner_name=owner_name,
+        draft_transcript=draft_transcript,
+    )
+    return {"transcript": transcript, "source": source}
 
 
 @router.post(

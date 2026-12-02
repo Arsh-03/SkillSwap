@@ -3,12 +3,15 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bookmark,
+  ExternalLink,
   FileSignature,
   Lock,
+  MapPin,
   MessageCircle,
   Paperclip,
   Send,
   Sparkles,
+  Store,
 } from 'lucide-react';
 import { SeoHead } from '../components/ui/SeoHead';
 import { ErrorBanner } from '../components/ui/ErrorBanner';
@@ -19,8 +22,13 @@ import { SignaturePad } from '../components/ui/SignaturePad';
 import { WatermelonSeedPulse } from '../components/ui/WatermelonLoader';
 import { API_BASE_URL, api, getStoredSessionToken, USE_MOCKS } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import type { ChatDetailResponse, ChatMessage, WorksResponse } from '../types/api';
-import { getContractStatusBadge } from '../utils/labels';
+import type {
+  ChatDetailResponse,
+  ChatMessage,
+  FeedShop,
+  WorksResponse,
+} from '../types/api';
+import { getCategoryLabel, getContractStatusBadge } from '../utils/labels';
 
 function getAiQuickReplies(content: string): string[] {
   const lower = content.toLowerCase();
@@ -58,14 +66,18 @@ function buildChatWsUrl(chatId: string): string {
 
 export function WorksPage() {
   const { user } = useAuth();
+  const isVendor = user?.role === 'vendor';
   const githubHandle = user?.github_handle ?? 'maazkole';
   const studentName = user?.name ?? 'Maaz Kole';
 
   const [searchParams, setSearchParams] = useSearchParams();
   const activeChatId = searchParams.get('chat');
 
-  const [tab, setTab] = useState<'chats' | 'bucket'>('chats');
+  const [tab, setTab] = useState<'chats' | 'bucket' | 'posts'>(
+    isVendor ? 'posts' : 'chats'
+  );
   const [works, setWorks] = useState<WorksResponse | null>(null);
+  const [vendorPosts, setVendorPosts] = useState<FeedShop[]>([]);
   const [chatDetail, setChatDetail] = useState<ChatDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [chatLoading, setChatLoading] = useState(false);
@@ -90,6 +102,14 @@ export function WorksPage() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    setTab((prev) => {
+      if (isVendor && prev === 'bucket') return 'posts';
+      if (!isVendor && prev === 'posts') return 'chats';
+      return prev;
+    });
+  }, [isVendor]);
+
   const loadWorks = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
@@ -97,6 +117,42 @@ export function WorksPage() {
       try {
         const data = await api.getWorks(githubHandle);
         setWorks(data);
+
+        if (isVendor && user) {
+          const matched: FeedShop[] = [];
+          if (user.shop_slug) {
+            try {
+              const detail = await api.getShopBySlug(user.shop_slug);
+              matched.push(detail.shop);
+            } catch {
+              // Ignore if shop slug not found
+            }
+          }
+          try {
+            const feed = await api.getFeed(10, 'maazkole');
+            const ownerLower = user.name.trim().toLowerCase();
+            const bizLower = user.business_name?.trim().toLowerCase();
+            for (const shop of feed.shops) {
+              if (matched.some((m) => m.id === shop.id)) continue;
+              const matchesOwner =
+                ownerLower.length > 0 &&
+                shop.owner_name.trim().toLowerCase() === ownerLower;
+              const matchesBiz =
+                Boolean(bizLower) &&
+                shop.name.trim().toLowerCase() === bizLower;
+              const matchesSlug =
+                Boolean(user.shop_slug) && shop.slug === user.shop_slug;
+              if (matchesOwner || matchesBiz || matchesSlug) {
+                matched.push(shop);
+              }
+            }
+          } catch {
+            // Ignore feed fallback errors
+          }
+          setVendorPosts(matched);
+        } else {
+          setVendorPosts([]);
+        }
       } catch (err) {
         if (!silent) {
           setError(err instanceof Error ? err.message : 'Unable to load works');
@@ -105,7 +161,7 @@ export function WorksPage() {
         setLoading(false);
       }
     },
-    [githubHandle]
+    [githubHandle, isVendor, user]
   );
 
   const loadChat = useCallback(async (chatId: string, silent = false) => {
@@ -663,48 +719,87 @@ export function WorksPage() {
     );
   }
 
-  // Works Overview: Active Chats + Bucket Tabs
+  // Works Overview: Vendor Posts / Active Chats / Bucket Tabs
   return (
     <div className="space-y-4 pb-4">
       <SeoHead
-        title="Current Works & Sprint Chats | SkillSwap Street"
-        description="Manage active 3-slot vendor-student chats, saved Bucket shops, and e-signed AI Micro-Contracts."
+        title={
+          isVendor
+            ? 'My Shop Posts & Builder Chats | SkillSwap Street'
+            : 'Current Works & Sprint Chats | SkillSwap Street'
+        }
+        description={
+          isVendor
+            ? 'View your posted shop requirements, active 3-slot builder chats, and e-signed AI Micro-Contracts.'
+            : 'Manage active 3-slot vendor-student chats, saved Bucket shops, and e-signed AI Micro-Contracts.'
+        }
         canonicalPath="/works"
       />
 
       <section className="flex items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-extrabold tracking-tight text-[#1E1B18]">
-            Current Works
+            {isVendor ? 'Vendor Works' : 'Current Works'}
           </h1>
           <p className="text-xs text-[#57534E]">
-            3-slot sprint chats & saved bucket
+            {isVendor
+              ? 'Your posted shops & 3-slot builder chats'
+              : '3-slot sprint chats & saved bucket'}
           </p>
         </div>
 
         <div className="inline-flex rounded-full border border-[#FFE4E9] bg-[#FFF5F7] p-1">
-          <button
-            type="button"
-            onClick={() => setTab('chats')}
-            className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
-              tab === 'chats'
-                ? 'bg-[#FF4D6D] text-white shadow-xs'
-                : 'text-[#57534E]'
-            }`}
-          >
-            Chats ({works?.active_chats.length ?? 0})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('bucket')}
-            className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
-              tab === 'bucket'
-                ? 'bg-[#F59E0B] text-white shadow-xs'
-                : 'text-[#57534E]'
-            }`}
-          >
-            Bucket ({works?.bucket.length ?? 0})
-          </button>
+          {isVendor ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setTab('posts')}
+                className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                  tab === 'posts'
+                    ? 'bg-[#10B981] text-white shadow-xs'
+                    : 'text-[#57534E]'
+                }`}
+              >
+                My Posts ({vendorPosts.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('chats')}
+                className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                  tab === 'chats'
+                    ? 'bg-[#FF4D6D] text-white shadow-xs'
+                    : 'text-[#57534E]'
+                }`}
+              >
+                Chats ({works?.active_chats.length ?? 0})
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setTab('chats')}
+                className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                  tab === 'chats'
+                    ? 'bg-[#FF4D6D] text-white shadow-xs'
+                    : 'text-[#57534E]'
+                }`}
+              >
+                Chats ({works?.active_chats.length ?? 0})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('bucket')}
+                className={`rounded-full px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                  tab === 'bucket'
+                    ? 'bg-[#F59E0B] text-white shadow-xs'
+                    : 'text-[#57534E]'
+                }`}
+              >
+                Bucket ({works?.bucket.length ?? 0})
+              </button>
+            </>
+          )}
         </div>
       </section>
 
@@ -717,7 +812,125 @@ export function WorksPage() {
       )}
 
       {loading || !works ? (
-        <WatermelonSeedPulse label="Loading your active sprints…" />
+        <WatermelonSeedPulse
+          label={isVendor ? 'Loading your posted shops…' : 'Loading your active sprints…'}
+        />
+      ) : isVendor && tab === 'posts' ? (
+        <div className="space-y-3">
+          {vendorPosts.length === 0 ? (
+            <div className="rounded-3xl border border-[#A7F3D0] bg-[#ECFDF5]/50 p-6 text-center space-y-2">
+              <Store className="mx-auto h-6 w-6 text-[#10B981]" aria-hidden="true" />
+              <p className="text-sm font-extrabold text-[#1E1B18]">
+                No shop posts yet
+              </p>
+              <p className="text-xs text-[#57534E]">
+                Post your shop photo and 30s voice note from your Profile to go live in Discover.
+              </p>
+              <Link
+                to="/profile"
+                className="inline-block rounded-full bg-[#FF4D6D] px-4 py-2 text-xs font-bold text-white"
+              >
+                Post a Shop →
+              </Link>
+            </div>
+          ) : (
+            vendorPosts.map((shop) => {
+              const matchingChat = works.active_chats.find(
+                (c) => c.shop_id === shop.id || c.shop_slug === shop.slug
+              );
+              return (
+                <div
+                  key={shop.id}
+                  className="rounded-3xl border border-[#A7F3D0] bg-white p-3.5 shadow-sm space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={shop.photo_url}
+                        alt={shop.name}
+                        width={52}
+                        height={52}
+                        className="h-13 w-13 shrink-0 rounded-2xl object-cover border border-[#A7F3D0]"
+                      />
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold uppercase text-[#10B981]">
+                          {getCategoryLabel(shop.category)}
+                        </span>
+                        <h2 className="text-sm font-extrabold text-[#1E1B18] truncate">
+                          {shop.name}
+                        </h2>
+                        <p className="text-[11px] text-[#57534E] flex items-center gap-1 truncate">
+                          <MapPin className="h-3 w-3 text-[#FF4D6D] shrink-0" aria-hidden="true" />
+                          <span>
+                            {shop.location_area} • {shop.active_chat_count}/{shop.max_chat_slots} builder slots
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 text-[10px] font-bold text-[#047857] capitalize">
+                      {shop.status}
+                    </span>
+                  </div>
+
+                  {shop.requirements_highlights.length > 0 && (
+                    <div className="rounded-2xl bg-[#FFFDF9] border border-[#F5F5F4] px-3 py-2 space-y-1">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-[#57534E]">
+                        Posted Requirements
+                      </span>
+                      <ul className="space-y-0.5 text-xs text-[#1E1B18]">
+                        {shop.requirements_highlights.slice(0, 3).map((hl, idx) => (
+                          <li key={`${shop.id}-hl-${idx}`} className="truncate">
+                            • {hl}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {shop.menu_preview.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {shop.menu_preview.slice(0, 4).map((item, idx) => (
+                        <span
+                          key={`${shop.id}-menu-${idx}`}
+                          className="rounded-full bg-[#FFF5F7] border border-[#FFE4E9] px-2.5 py-0.5 text-[10px] font-semibold text-[#1E1B18]"
+                        >
+                          {item.name} · ₹{item.price_inr}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    <Link
+                      to={`/shop/${shop.slug}`}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-full bg-[#10B981] py-2 text-xs font-extrabold text-white hover:bg-[#059669]"
+                    >
+                      Open Storefront
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                    {matchingChat ? (
+                      <button
+                        type="button"
+                        onClick={() => setSearchParams({ chat: matchingChat.chat_id })}
+                        className="flex items-center justify-center gap-1 rounded-full bg-[#FF4D6D] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#E11D48] cursor-pointer"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Builder Chat
+                      </button>
+                    ) : (
+                      <Link
+                        to="/profile"
+                        className="flex items-center justify-center gap-1 rounded-full border border-[#FFE4E9] bg-[#FFF5F7] px-3.5 py-2 text-xs font-bold text-[#FF4D6D] hover:bg-[#FFE4E9]"
+                      >
+                        Post Another
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       ) : tab === 'chats' ? (
         <div className="space-y-3">
           {works.active_chats.length === 0 ? (

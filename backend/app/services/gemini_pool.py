@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -134,6 +135,94 @@ class GeminiKeyPool:
                     break
 
         return fallback_fn(), "fallback"
+
+    async def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        mime_type: str,
+        language: str = "en",
+        shop_name: str = "",
+        owner_name: str = "",
+        draft_transcript: str = "",
+    ) -> Tuple[str, str]:
+        """
+        Transcribe audio verbatim using Gemini multimodal audio input, preserving
+        exact user words, Indian personal/shop names, and prices.
+        Falls back to cleaned draft_transcript if no Gemini keys are configured.
+        """
+        self.call_count += 1
+        cleaned_draft = re.sub(r"\s+", " ", (draft_transcript or "")).strip()
+        if not self.keys or not audio_bytes:
+            return cleaned_draft, "fallback"
+
+        lang_names = {
+            "kn": "Kannada (ಕನ್ನಡ) — write Kannada speech in Kannada script (ಕನ್ನಡ ಲಿಪಿ)",
+            "hi": "Hindi (हिन्दी) — write Hindi speech in Devanagari script (देवनागरी)",
+            "mr": "Marathi (मराठी) — write Marathi speech in Devanagari script (देवनागरी)",
+            "en": "Indian English — write in English (Latin script)",
+        }
+        script_rules = {
+            "kn": "Output Kannada words in proper Kannada script (ಕನ್ನಡ). Keep English brand/proper nouns accurate if spoken in English.",
+            "hi": "Output Hindi words in proper Devanagari script (हिन्दी).",
+            "mr": "Output Marathi words in proper Devanagari script (मराठी), preserving distinct Marathi vocabulary and grammar.",
+            "en": "Output in clean English, preserving Indian personal names, food items, and Belagavi place names accurately.",
+        }
+        lang_hint = lang_names.get(language, "Indian English / local language")
+        script_rule = script_rules.get(language, script_rules["en"])
+        context_lines = [
+            "Transcribe the attached audio recording VERBATIM — write the exact words the speaker says.",
+            f"Expected language: {lang_hint}.",
+            script_rule,
+            "Preserve all personal names (e.g., Rashmi, Maaz, Arsh, Suresh), shop names, food/menu items (e.g., Shawarma, Masala Dosa, Chai), Belagavi area names (e.g., Tilakwadi, Udyambag, RPD, KLS GIT, Hindwadi, Shahapur), numbers, and prices accurately.",
+            "Do NOT summarize, do NOT translate into another language, and do NOT add extra commentary. Return ONLY the exact spoken transcript.",
+        ]
+        if shop_name.strip():
+            context_lines.append(f"Shop name context (use exact spelling if spoken): {shop_name.strip()}")
+        if owner_name.strip():
+            context_lines.append(f"Owner name context (use exact spelling if spoken): {owner_name.strip()}")
+
+        b64_audio = base64.b64encode(audio_bytes).decode("ascii")
+        clean_mime = (mime_type or "audio/webm").split(";")[0].strip()
+
+        attempts = len(self.keys)
+        for attempt in range(attempts):
+            slot, key = self.next_key()
+            if not key:
+                break
+            try:
+                url = f"{GEMINI_API_BASE}/{self.model}:generateContent?key={key}"
+                payload: Dict[str, Any] = {
+                    "contents": [
+                        {
+                            "role": "user",
+                            "parts": [
+                                {"text": "\n".join(context_lines)},
+                                {"inlineData": {"mimeType": clean_mime, "data": b64_audio}},
+                            ],
+                        }
+                    ],
+                    "generationConfig": {"temperature": 0.1},
+                }
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code == 429 or resp.status_code >= 400:
+                        raise httpx.HTTPStatusError(
+                            f"Gemini API error {resp.status_code}",
+                            request=resp.request,
+                            response=resp,
+                        )
+                    data = resp.json()
+                    candidates = data.get("candidates") or []
+                    parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+                    text = "".join(p.get("text", "") for p in parts).strip()
+                    if text:
+                        return text, f"gemini:{self.pool_name}:slot-{slot}"
+            except Exception:
+                self.failover_count += 1
+                if attempt == attempts - 1:
+                    break
+
+        return cleaned_draft, "fallback"
 
 
 voice_pool = GeminiKeyPool(settings.GEMINI_VOICE_KEYS, pool_name="voice")

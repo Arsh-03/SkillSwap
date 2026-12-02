@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     ]
     GEMINI_VOICE_KEYS: Annotated[List[str], NoDecode] = []
     GEMINI_CONTRACT_KEYS: Annotated[List[str], NoDecode] = []
-    GEMINI_MODEL: str = "gemini-2.0-flash"
+    GEMINI_MODEL: str = "gemini-2.5-flash"
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_STORAGE_BUCKET: str = "skillswap-deliverables"

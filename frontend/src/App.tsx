@@ -43,10 +43,7 @@ function AppRoutes() {
   return (
     <Layout>
       <Routes>
-        <Route
-          path="/"
-          element={user.role === 'vendor' ? <WorksPage /> : <DiscoverPage />}
-        />
+        <Route path="/" element={<DiscoverPage />} />
         <Route path="/map" element={<MapPage />} />
         <Route path="/works" element={<WorksPage />} />
         <Route path="/profile" element={<ProfilePage />} />
