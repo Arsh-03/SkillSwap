@@ -3,6 +3,10 @@
   publish = "dist"
   command = "npm run build"
 
+[build.environment]
+  VITE_API_URL = "https://skillswap-street-api.onrender.com"
+  VITE_USE_MOCKS = "false"
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

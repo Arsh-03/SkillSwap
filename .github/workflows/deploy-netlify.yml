@@ -28,8 +28,8 @@ jobs:
       - name: Build production bundle
         working-directory: frontend
         env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
-          VITE_USE_MOCKS: ${{ vars.VITE_API_URL != '' && 'false' || 'true' }}
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://skillswap-street-api.onrender.com' }}
+          VITE_USE_MOCKS: "false"
         run: npm run build
 
       - name: Deploy directly to personal Netlify account

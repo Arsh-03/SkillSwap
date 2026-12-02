@@ -38,25 +38,16 @@ import type {
 } from '../types/api';
 import { mockEngine } from './mockData';
 
+const HOSTED_API_URL = 'https://skillswap-street-api.onrender.com';
+
 function resolveApiBaseUrl(): string {
-  if (typeof window === 'undefined') return '';
-  const { hostname } = window.location;
-  const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1';
-  if (!isLocalHost) return '';
   const configured =
     (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, '') ||
-    'http://localhost:8000';
-  try {
-    const parsed = new URL(configured);
-    if (
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') &&
-      parsed.hostname !== hostname
-    ) {
-      parsed.hostname = hostname;
-      return parsed.toString().replace(/\/+$/, '');
-    }
-  } catch {
-    // Keep configured value if non-URL
+    HOSTED_API_URL;
+  if (typeof window === 'undefined') return configured;
+  const { hostname } = window.location;
+  if (hostname.startsWith('10.') || hostname.startsWith('192.168.')) {
+    return '';
   }
   return configured;
 }
