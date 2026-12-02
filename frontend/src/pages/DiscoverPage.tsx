@@ -31,7 +31,8 @@ export function DiscoverPage() {
   const githubHandle = user?.github_handle ?? 'maazkole';
   const studentName = user?.name ?? 'Maaz Kole';
 
-  const [radiusKm, setRadiusKm] = useState<RadiusTierKm>(2);
+  const [radiusKm, setRadiusKm] = useState<RadiusTierKm>(5);
+  const [autoExpandSec, setAutoExpandSec] = useState<number>(300);
   const [shops, setShops] = useState<FeedShop[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -79,8 +80,25 @@ export function DiscoverPage() {
   );
 
   useEffect(() => {
-    void fetchFeed(2);
+    void fetchFeed(5);
   }, [fetchFeed]);
+
+  // Automatic 5-minute expansion timer from 5km -> 10km (city-wide)
+  useEffect(() => {
+    if (radiusKm >= 10) return undefined;
+    const tick = window.setInterval(() => {
+      setAutoExpandSec((prev) => {
+        if (prev <= 1) {
+          setExpanding(true);
+          void fetchFeed(10);
+          showToast('5m elapsed! Auto-expanded to 10 km city-wide ring.');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [radiusKm, fetchFeed]);
 
   // Real-time feed polling every 15 seconds
   useEffect(() => {
@@ -179,9 +197,15 @@ export function DiscoverPage() {
   };
 
   const handleExpandRadius = () => {
-    const next: RadiusTierKm = radiusKm === 2 ? 5 : radiusKm === 5 ? 10 : 2;
+    const next: RadiusTierKm = radiusKm === 5 ? 10 : 5;
     setExpanding(true);
+    if (next === 5) setAutoExpandSec(300);
     void fetchFeed(next);
+    if (next === 10) {
+      showToast('⚡ Expanded to 10 km! City-wide shops now visible to KLS GIT.');
+    } else {
+      showToast('Reset to 5 km KLS GIT entry ring.');
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -254,9 +278,13 @@ export function DiscoverPage() {
           className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1.5 text-xs font-bold text-[#047857] hover:bg-[#D1FAE5] transition-colors cursor-pointer"
         >
           <MapPin className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
-          <span>{radiusKm} km ring</span>
-          <span className="rounded-full bg-[#10B981] px-1.5 py-0.5 text-[10px] text-white">
-            {radiusKm === 10 ? 'Reset' : 'Expand'}
+          <span>
+            {radiusKm} km{' '}
+            {radiusKm === 5 &&
+              `(${Math.floor(autoExpandSec / 60)}:${String(autoExpandSec % 60).padStart(2, '0')})`}
+          </span>
+          <span className="rounded-full bg-[#FF4D6D] px-2 py-0.5 text-[10px] font-extrabold text-white">
+            {radiusKm === 10 ? '↺ 5 km' : '⚡ +5m → 10 km'}
           </span>
         </button>
       </section>

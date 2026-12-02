@@ -41,6 +41,7 @@ export function MapPage() {
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
 
   const [radiusKm, setRadiusKm] = useState<RadiusTierKm>(5);
+  const [autoExpandSec, setAutoExpandSec] = useState<number>(300);
   const [shops, setShops] = useState<FeedShop[]>([]);
   const [selectedShop, setSelectedShop] = useState<FeedShop | null>(null);
   const [loading, setLoading] = useState(true);
@@ -70,6 +71,21 @@ export function MapPage() {
     const timer = window.setInterval(() => void loadShops(radiusKm, true), 15000);
     return () => window.clearInterval(timer);
   }, [loadShops, radiusKm]);
+
+  // Automatic 5-minute expansion timer from 5km -> 10km (city-wide)
+  useEffect(() => {
+    if (radiusKm >= 10) return undefined;
+    const tick = window.setInterval(() => {
+      setAutoExpandSec((prev) => {
+        if (prev <= 1) {
+          setRadiusKm(10);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [radiusKm]);
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -205,23 +221,26 @@ export function MapPage() {
           </h1>
 
           <div className="pointer-events-auto flex items-center gap-1 rounded-full bg-white/95 p-1 shadow-md backdrop-blur-xs">
-            {([2, 5, 10] as const).map((tier) => (
-              <button
-                key={tier}
-                type="button"
-                onClick={() => {
-                  setSelectedShop(null);
-                  setRadiusKm(tier);
-                }}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
-                  radiusKm === tier
-                    ? 'bg-[#FF4D6D] text-white'
-                    : 'text-[#57534E] hover:bg-[#FFF5F7]'
-                }`}
-              >
-                {tier} km
-              </button>
-            ))}
+            <span className="px-2 text-[11px] font-extrabold text-[#1E1B18]">
+              {radiusKm} km
+              {radiusKm === 5 &&
+                ` (${Math.floor(autoExpandSec / 60)}:${String(autoExpandSec % 60).padStart(2, '0')})`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedShop(null);
+                if (radiusKm === 5) {
+                  setRadiusKm(10);
+                } else {
+                  setAutoExpandSec(300);
+                  setRadiusKm(5);
+                }
+              }}
+              className="rounded-full bg-[#FF4D6D] px-2.5 py-1 text-[10px] font-extrabold text-white hover:bg-[#E11D48] cursor-pointer"
+            >
+              {radiusKm === 10 ? '↺ 5 km' : '⚡ +5m → 10 km'}
+            </button>
           </div>
 
           <button
